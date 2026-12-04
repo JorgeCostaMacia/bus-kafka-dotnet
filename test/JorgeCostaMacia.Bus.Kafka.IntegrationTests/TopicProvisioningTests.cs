@@ -1,20 +1,12 @@
-using JorgeCostaMacia.Bus.Kafka.Infrastructure.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
-/// Topic provisioning against a real broker: the declared topics exist, with their declared partition
-/// counts, by the time the host has started — the guarantee the admin worker is registered first among
-/// the hosted services to make. Every assertion reads the broker's own metadata rather than anything the
-/// bus reports about itself.
-/// <para>
-/// The declarations here live only in the <c>admin</c> map, not mirrored in the producer one: production
-/// code mirrors them so the two lists read alike, but provisioning is driven by the admin map alone and
-/// these tests are about provisioning.
-/// </para>
+/// Topic provisioning against a real broker, through the public entry point that a contracts repository calls:
+/// <see cref="KafkaAdmin.Provision"/> with the connection passed as command-line arguments. Every assertion reads
+/// the broker's own metadata, not the lines that the run writes; those lines are pinned by the unit tests.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
@@ -30,96 +22,93 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
 
     /// <summary>Each declared topic is created with the partition count it declared.</summary>
     [Fact]
-    public async Task StartAsync_DeclaredTopics_CreatesEachWithItsDeclaredPartitionCount()
+    public async Task Provision_DeclaredTopics_CreatesEachWithItsPartitionCount()
     {
         string three = Topic();
         string one = Topic();
 
-        await Provision(
-            _fixture.BuildConfiguration(),
-            admin => admin
-                .AddCommand<IntegrationCommand>(three, 3)
-                .AddCommand<IntegrationCommand>(one, 1));
+        int exitCode = await Provision(admin => admin
+            .AddCommand<IntegrationCommand>(three, 3)
+            .AddCommand<IntegrationCommand>(one, 1));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
+        Assert.Equal(0, exitCode);
         Assert.Equal(3, topics[three]);
         Assert.Equal(1, topics[one]);
     }
 
-    /// <summary>
-    /// Re-declaring an existing topic is a no-op, and specifically a no-op that leaves the existing
-    /// topic alone: the second declaration asks for a different partition count, the broker answers
-    /// TopicAlreadyExists, the worker swallows exactly that, and the original count survives. A worker
-    /// that treated "already exists" as a failure would break every restart.
-    /// </summary>
+    /// <summary>A topic declared with <c>-1</c> takes the broker's <c>num.partitions</c>, which is 1 on this broker.</summary>
     [Fact]
-    public async Task StartAsync_AnExistingTopicRedeclared_LeavesItsPartitionCountUntouched()
+    public async Task Provision_MinusOne_TakesTheBrokerDefaultCount()
     {
         string topic = Topic();
 
-        await Provision(_fixture.BuildConfiguration(), admin => admin.AddCommand<IntegrationCommand>(topic, 2));
-        await Provision(_fixture.BuildConfiguration(), admin => admin.AddCommand<IntegrationCommand>(topic, 7));
+        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic));
 
+        Assert.Equal(0, exitCode);
+        Assert.Equal(1, Broker.Topics(_fixture.BuildConfiguration())[topic]);
+    }
+
+    /// <summary>
+    /// A topic that exists is left as it is, even when the declaration asks for another count: the run only warns,
+    /// and returns success, since a deploy must not fail on a count that a person changed on purpose.
+    /// </summary>
+    [Fact]
+    public async Task Provision_AnExistingTopicWithAnotherCount_LeavesItAndWarns()
+    {
+        string topic = Topic();
+
+        await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 2));
+        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 7));
+
+        Assert.Equal(0, exitCode);
         Assert.Equal(2, Broker.Topics(_fixture.BuildConfiguration())[topic]);
     }
 
     /// <summary>
-    /// More topics than fit in one batch are all created — including the last, partial batch, which is
-    /// the one a wrong range calculation would drop.
+    /// A topic that the broker rejects (0 partitions) fails the run, and the other topic of the same batch is still
+    /// created.
     /// </summary>
     [Fact]
-    public async Task StartAsync_MoreTopicsThanTheBatchSize_CreatesThemAllIncludingThePartialLastBatch()
+    public async Task Provision_ATopicTheBrokerRejects_ReportsItAndReturns1()
     {
-        // five topics in batches of two: 2 + 2 + 1, so the final batch is short.
-        List<string> declared = new List<string>() { Topic(), Topic(), Topic(), Topic(), Topic() };
+        string valid = Topic();
+        string invalid = Topic();
 
-        await Provision(_fixture.BuildConfiguration(topicsBatchSize: 2), admin =>
-        {
-            foreach (string topic in declared)
-            {
-                admin.AddCommand<IntegrationCommand>(topic, 1);
-            }
-        });
+        int exitCode = await Provision(admin => admin
+            .AddCommand<IntegrationCommand>(valid, 1)
+            .AddCommand<IntegrationCommand>(invalid, 0));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
-        Assert.All(declared, topic => Assert.True(topics.ContainsKey(topic), $"'{topic}' was not created."));
+        Assert.Equal(1, exitCode);
+        Assert.True(topics.ContainsKey(valid));
+        Assert.False(topics.ContainsKey(invalid));
     }
 
-    /// <summary>
-    /// A configured batch size below one is clamped. Without the clamp the batch loop would advance by
-    /// zero and never terminate, so a test that completes at all is the assertion; that both topics
-    /// exist is the confirmation it completed by doing the work.
-    /// </summary>
+    /// <summary>A dry run reads the broker and creates nothing.</summary>
     [Fact]
-    public async Task StartAsync_ABatchSizeBelowOne_ClampsItAndCreatesEveryTopic()
-    {
-        string first = Topic();
-        string second = Topic();
-
-        await Provision(
-            _fixture.BuildConfiguration(topicsBatchSize: 0),
-            admin => admin
-                .AddCommand<IntegrationCommand>(first, 1)
-                .AddCommand<IntegrationCommand>(second, 1));
-
-        IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
-
-        Assert.True(topics.ContainsKey(first));
-        Assert.True(topics.ContainsKey(second));
-    }
-
-    /// <summary>
-    /// The derived park lanes are not provisioned. They are born lazily on the first park, which is what
-    /// makes their existence a signal that something actually failed; pre-creating them would erase that.
-    /// </summary>
-    [Fact]
-    public async Task StartAsync_ADeclaredTopic_DoesNotCreateItsErrorAndFaultTopics()
+    public async Task Provision_DryRun_CreatesNothing()
     {
         string topic = Topic();
 
-        await Provision(_fixture.BuildConfiguration(), admin => admin.AddCommand<IntegrationCommand>(topic, 1));
+        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 1), "--dry-run");
+
+        Assert.Equal(0, exitCode);
+        Assert.False(Broker.Topics(_fixture.BuildConfiguration()).ContainsKey(topic));
+    }
+
+    /// <summary>
+    /// The derived park topics are not provisioned. They are born on the first park, which is what makes their
+    /// existence a signal that something failed; creating them in advance would erase that.
+    /// </summary>
+    [Fact]
+    public async Task Provision_ADeclaredTopic_DoesNotCreateItsParkTopics()
+    {
+        string topic = Topic();
+
+        await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 1));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -128,29 +117,24 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         Assert.DoesNotContain($"{topic}.fault", topics.Keys);
     }
 
-    /// <summary>
-    /// Starts a host whose only job is to provision, then stops it. Starting is what runs the admin
-    /// worker, so the topics exist once this returns.
-    /// </summary>
-    /// <param name="configuration">The bus configuration to start against.</param>
+    /// <summary>Runs the public entry point against the container, with its connection as command-line arguments.</summary>
     /// <param name="admin">The topic declarations.</param>
-    private static async Task Provision(
-        IConfiguration configuration,
-        Action<AdminConfigurator> admin
+    /// <param name="extra">More arguments, such as <c>--dry-run</c>.</param>
+    /// <returns>The exit code of the run.</returns>
+    private Task<int> Provision(
+        Action<AdminConfigurator> admin,
+        params string[] extra
     )
     {
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        string[] connection = new string[]
+        {
+            $"--Bus:Admin:BootstrapServers={Broker.BootstrapServers(_fixture.BuildConfiguration())}",
+            "--Bus:Admin:SecurityProtocol=Plaintext",
+            "--Bus:Admin:SaslUsername=test",
+            "--Bus:Admin:SaslPassword=test"
+        };
 
-        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
-        builder.Services.AddBusContext(
-            configuration,
-            producer => producer.AddCommand<IntegrationCommand>(Topic()),
-            consumer: null,
-            admin: admin);
-
-        using IHost host = builder.Build();
-        await host.StartAsync(cancellationToken);
-        await host.StopAsync(cancellationToken);
+        return KafkaAdmin.Provision(connection.Concat(extra).ToArray(), admin, TestContext.Current.CancellationToken);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

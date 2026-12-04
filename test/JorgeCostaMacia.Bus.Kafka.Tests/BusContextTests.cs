@@ -4,7 +4,6 @@ using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Errors;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Faults;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Faults;
-using JorgeCostaMacia.Bus.Kafka.Infrastructure.Admin;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.Configuration;
@@ -243,7 +242,7 @@ public sealed class BusContextTests
     }
 
     [Fact]
-    public void AddBusContext_WithoutAdmin_DoesNotRegisterTheAdminWorker()
+    public void AddBusContext_ASendOnlyService_RegistersNoTopicCreatingWorker()
     {
         ServiceCollection services = new ServiceCollection();
 
@@ -251,36 +250,6 @@ public sealed class BusContextTests
 
         ServiceDescriptor hosted = Assert.Single(services, e => e.ServiceType == typeof(IHostedService));
         Assert.Equal(typeof(ProducerWorker), hosted.ImplementationType);
-    }
-
-    [Fact]
-    public void AddBusContext_WithAdmin_RegistersTheAdminWorkerFirst()
-    {
-        Dictionary<string, string?> values = new Dictionary<string, string?>()
-        {
-            ["Bus:Producer:BootstrapServers"] = "bus:9092",
-            ["Bus:Producer:SaslUsername"] = "user",
-            ["Bus:Producer:SaslPassword"] = "pass",
-            ["Bus:Admin:BootstrapServers"] = "bus:9092",
-            ["Bus:Admin:SaslUsername"] = "admin",
-            ["Bus:Admin:SaslPassword"] = "pass"
-        };
-        IConfiguration configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-
-        ServiceCollection services = new ServiceCollection();
-
-        services.AddBusContext(
-            configuration,
-            producer => producer.AddCommand<TestCommand>("orders"),
-            admin: admin => admin.AddCommand<TestCommand>("orders", 3));
-
-        ServiceDescriptor first = services.First(e => e.ServiceType == typeof(IHostedService));
-        ServiceProvider probe = new ServiceCollection()
-            .AddSingleton<ILogger<AdminWorker>>(NullLogger<AdminWorker>.Instance)
-            .BuildServiceProvider();
-        object instance = first.ImplementationFactory!(probe);
-
-        Assert.IsType<AdminWorker>(instance);
     }
 
     [Fact]
