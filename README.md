@@ -22,6 +22,7 @@ The **.NET 10** or **.NET 11** SDK.
 | [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) | Transport on `Confluent.Kafka` — commands (`Send`) and events (`Publish`). |
 | [JorgeCostaMacia.Bus.Kafka.Retry.Quartz](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Retry.Quartz/) | Quartz-backed delayed retry for the transport — parks a failed delivery and re-produces it at its time. |
 | [JorgeCostaMacia.Bus.Kafka.HealthChecks](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/) | Health check for the transport — the bus's broker reachability on ASP.NET Core health endpoints. |
+| [JorgeCostaMacia.Bus.Kafka.Admin](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Admin/) | Topic provisioning — creates the topics of a set of contracts from their CI/CD, before the services deploy. |
 
 ## Upgrading
 

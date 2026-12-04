@@ -17,7 +17,7 @@ dotnet add package JorgeCostaMacia.Bus.Kafka
 
 ## Usage
 
-One `AddBusContext` call registers the whole bus over the `Bus:Producer` / `Bus:Consumer` / `Bus:Admin` configuration sections. The **producer** lambda maps each message this service sends or publishes to its topic; the optional **consumer** lambda registers this service's handlers, each on its own consumer group (name it after the consuming group, e.g. `orders.handler`, `billing.on.orders.placed.subscriber`) — omit it for a send-only service, which then needs no `Bus:Consumer` section. Events mirror commands with the `AddEvent<TEvent>` / `AddEventSubscriber<TEvent, TEventSubscriber>` pair: Kafka delivers each record on the topic to every consumer group subscribed to it, so one group per subscribing service. An event whose `AggregateConsumers` is not empty reaches only the subscriber groups it names: every other group skips and acks it without handling it. Commands are never filtered.
+One `AddBusContext` call registers the whole bus over the `Bus:Producer` / `Bus:Consumer` configuration sections. The **producer** lambda maps each message this service sends or publishes to its topic; the optional **consumer** lambda registers this service's handlers, each on its own consumer group (name it after the consuming group, e.g. `orders.handler`, `billing.on.orders.placed.subscriber`) — omit it for a send-only service, which then needs no `Bus:Consumer` section. Events mirror commands with the `AddEvent<TEvent>` / `AddEventSubscriber<TEvent, TEventSubscriber>` pair: Kafka delivers each record on the topic to every consumer group subscribed to it, so one group per subscribing service. An event whose `AggregateConsumers` is not empty reaches only the subscriber groups it names: every other group skips and acks it without handling it. Commands are never filtered.
 
 ```csharp
 services.AddBusContext(configuration,
@@ -59,7 +59,7 @@ public sealed class OrdersService(IBus bus)
 
 ### Configuration
 
-The sides bind independently: the **`Bus:Producer`** section configures the shared producer (required always), the **`Bus:Consumer`** section configures the consumers (required only when a consumer lambda is supplied — a send-only service omits it), and the **`Bus:Admin`** section configures the topic creation at startup (required only when an admin lambda is supplied). Each section requires `BootstrapServers`, `SaslUsername` and `SaslPassword` (startup fails fast without them); everything else is a curated tuning override that falls back to a default when unset. A few operational defaults are worth knowing before deploying:
+The sides bind independently: the **`Bus:Producer`** section configures the shared producer (required always), the **`Bus:Consumer`** section configures the consumers (required only when a consumer lambda is supplied — a send-only service omits it). Each section requires `BootstrapServers`, `SaslUsername` and `SaslPassword` (startup fails fast without them); everything else is a curated tuning override that falls back to a default when unset. A few operational defaults are worth knowing before deploying:
 
 - **`SecurityProtocol` `SaslSsl`** — the SASL credentials are only sent under a SASL protocol, over a TLS transport; override to `Plaintext` only against a local broker.
 - **`SaslMechanism` `ScramSha512`** — the SASL mechanism both sides authenticate with.
@@ -81,11 +81,6 @@ The sides bind independently: the **`Bus:Producer`** section configures the shar
       "BootstrapServers": "kafka:9092",
       "SaslUsername": "user",
       "SaslPassword": "pass"
-    },
-    "Admin": {
-      "BootstrapServers": "kafka:9092",
-      "SaslUsername": "admin",
-      "SaslPassword": "pass"
     }
   }
 }
@@ -101,14 +96,7 @@ Treat a park topic as **exactly as sensitive as the topic it shadows**: a `.erro
 
 ### Topology
 
-Kafka topics are infrastructure. By default the bus does not create them: both sides run with `AllowAutoCreateTopics` `true`, so when the broker allows it (`auto.create.topics.enable`), a topic — and its `.error` / `.fault` park topics — is born on first use with the **broker's own defaults** (partitions, replication, min-ISR). A broker that does not auto-create topics needs each topic and its park topics created before use. To create the topics at startup, pass the optional `admin` lambda of `AddBusContext`: `AddCommand<TCommand>(topic, partitions)` / `AddEvent<TEvent>(topic, partitions)` declare each topic (`partitions` `-1`, the default, takes the broker's default count; the replication factor is always the broker's). A hosted worker creates them, `TopicsBatchSize` (default `25`) per request, before the bus's consumers start; a topic that exists is left as it is, and any other creation failure stops the application. The worker connects with its own `Bus:Admin` section (`SecurityProtocol` and `SaslMechanism` fall back to the producer defaults), so the permission to create topics can stay on an admin user. The `.error` / `.fault` park topics are never created at startup: they are born on the first park, so their presence means a failure. Each consumer runs one sequential loop on its topic, and scaling out is running more app instances — the consumer group rebalances the partitions across them (incrementally, through the `CooperativeSticky` default). Retention and every other topic setting are managed broker-side, with your own tooling.
-
-```csharp
-services.AddBusContext(configuration,
-    producer => producer.AddCommand<PlaceOrder>("orders"),
-    consumer => consumer.AddCommandHandler<PlaceOrder, PlaceOrderHandler>("orders.handler"),
-    admin => admin.AddCommand<PlaceOrder>("orders", partitions: 8));
-```
+Kafka topics are infrastructure: the bus sends no request to create them. Create the topics of a set of contracts with [JorgeCostaMacia.Bus.Kafka.Admin](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Admin/): a console program in the contracts repository, which their CI/CD runs before the services deploy, declares each topic with its partitions and creates the missing ones. Both sides run with `AllowAutoCreateTopics` `true`, so when the broker allows it (`auto.create.topics.enable`), a topic that nobody created — and the `.error` / `.fault` park topics — is born on first use with the **broker's own defaults** (partitions, replication, min-ISR). The park topics are never created in advance: they are born on the first park, so their presence means a failure, and a broker that does not auto-create topics needs them created before use. Each consumer runs one sequential loop on its topic, and scaling out is running more app instances — the consumer group rebalances the partitions across them (incrementally, through the `CooperativeSticky` default). Retention and every other topic setting are managed broker-side, with your own tooling.
 
 ## Guarantees & the consumer contract
 

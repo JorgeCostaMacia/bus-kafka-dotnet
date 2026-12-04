@@ -8,7 +8,7 @@ Every `feat` and every breaking change starts with an OpenSpec change (`/create-
 
 ## Layout
 
-- `src/<Package>/` — one package per folder: `JorgeCostaMacia.Bus.Kafka` (the transport), `.Kafka.Retry.Quartz` and `.Kafka.HealthChecks` (its satellites). `test/<Package>.Tests/` — its tests, plus `<Package>.IntegrationTests/` where a suite needs the real broker or store. `assets/` — icons + social preview.
+- `src/<Package>/` — one package per folder: `JorgeCostaMacia.Bus.Kafka` (the transport), `.Kafka.Retry.Quartz`, `.Kafka.HealthChecks` and `.Kafka.Admin` (its satellites; the transport never references them). `test/<Package>.Tests/` — its tests, plus `<Package>.IntegrationTests/` where a suite needs the real broker or store. `assets/` — icons + social preview.
 - **Internal visibility**: each project grants `InternalsVisibleTo` to its matching `.Tests`; the transport additionally grants it to its own satellites (and their `.Tests`) — deliberate, since the satellites extend the transport's internal seam and version in lockstep with it, in this repo.
 - **3-tier `Directory.Build.props`**: **root** (repo identity + the single lockstep `VersionPrefix`; TFMs `net10.0;net11.0`; ImplicitUsings, Nullable, AnalysisLevel, EnforceCodeStyleInBuild, TreatWarningsAsErrors, the NuGet audit; `IsPackable` false by default) → **`src/`** (`IsPackable` true, package-output: icon / readme / license, SourceLink, symbols, `GenerateDocumentationFile`, pack of LICENSE/COPYRIGHT/icon/README) → **`test/`** (test settings). Each `src` csproj declares **only** `Description` / `PackageTags`, its `InternalsVisibleTo` and its references; everything else is inherited.
 

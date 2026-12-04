@@ -2,6 +2,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\JorgeCostaMacia.Bus.Kafka\JorgeCostaMacia.Bus.Kafka.csproj" />
+		<ProjectReference Include="..\..\src\JorgeCostaMacia.Bus.Kafka.Admin\JorgeCostaMacia.Bus.Kafka.Admin.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>
