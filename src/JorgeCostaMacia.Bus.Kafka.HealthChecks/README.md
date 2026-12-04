@@ -1,6 +1,6 @@
 # JorgeCostaMacia.Bus.Kafka.HealthChecks
 
-**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core health endpoints (liveness/readiness). No probe connection, no extra I/O: the check reads a reachability tracker the transport already feeds — the client's *all brokers down* signal flips it down, any successful produce or consumed delivery flips it back up. A **separate package** so the transport stays free of the HealthChecks dependency.
+**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core health endpoints (liveness/readiness). The check reads a reachability state that the transport already feeds — the client's *all brokers down* signal flips it down, any successful produce or consumed delivery flips it back up. While the state is down, each check also asks the cluster for its brokers, over the producer's connection with a 5-second timeout, so the check recovers without traffic too. A **separate package** so the transport stays free of the HealthChecks dependency.
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)
@@ -23,15 +23,17 @@ One `AddKafkaBus` call plugs the check onto the standard health-check pipeline �
 services.AddBusContext(configuration,
     producer => producer.AddCommand<PlaceOrder>("orders"));
 
-services.AddHealthChecks().AddKafkaBus(tags: ["ready"]);
+services.AddHealthChecks().AddKafkaBus(tags: new string[] { "ready" });
 ```
 
 The check reports:
 
 - **Healthy** — the bus reaches the brokers, *or nothing has been observed yet*: an untouched bus counts as reachable, so a service that has not produced or consumed is not a failure.
-- **The registration's failure status** (`Unhealthy` by default; pass `failureStatus` to soften it) — the client reported **every** broker down (librdkafka's *all brokers down*); the client keeps reconnecting on its own, and the first successful produce or consumed delivery flips the check back to healthy. The result's data carries the UTC instant of the flip under `changedAt`, so the endpoint shows how long the outage has held.
+- **The registration's failure status** (`Unhealthy` by default; pass `failureStatus` to soften it) — the client reported **every** broker down (librdkafka's *all brokers down*); the client keeps reconnecting on its own, and the first successful produce or consumed delivery, or the first check whose probe gets an answer from the cluster, flips the check back to healthy. The result's data carries the UTC instant of the flip under `changedAt`, so the endpoint shows how long the outage has held.
 
 A single failed produce does **not** flip the check — only the client's whole-broker-set signal does; per-message failures belong to the bus's retry and parking lanes.
+
+The state is one per bus, shared by the producer and every consumer: a signal from any of them flips it. The consumers connect one startup slot at a time (the transport's `StartupMaxConcurrency`), so the check of a service with many consumers can report healthy before all of them have joined their groups.
 
 The check registers under the name `bus-kafka` (override it with `name` when one service runs several buses).
 

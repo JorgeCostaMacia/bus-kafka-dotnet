@@ -35,8 +35,9 @@ public static class ConsumerConfigurationDefaults
     public const int AutoCommitIntervalMs = 5_000;
 
     /// <summary>
-    /// Whether topics can be auto-created on subscribe. Default: <c>true</c> — topics are born on
-    /// first use with the broker's defaults (partitions/replication/min-isr) and managed broker-side.
+    /// Whether topics can be auto-created on subscribe. Default: <c>true</c> — when the broker allows it
+    /// (<c>auto.create.topics.enable</c>), topics are born on first use with the broker's defaults
+    /// (partitions/replication/min-isr) and managed broker-side.
     /// </summary>
     public const bool AllowAutoCreateTopics = true;
 

@@ -34,7 +34,7 @@ internal static class KafkaLogger
     {
         using (LogContext.Push(new PropertyEnricher("KafkaError", error, destructureObjects: true)))
         {
-            logger.Log(error.IsFatal ? LogLevel.Critical : LogLevel.Warning, "Kafka error.");
+            logger.Log(error.IsFatal ? LogLevel.Critical : LogLevel.Warning, "KafkaError");
         }
     }
 

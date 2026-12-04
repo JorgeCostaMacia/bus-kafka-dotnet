@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Faults;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure;
@@ -206,5 +207,19 @@ public sealed class EventWorkerTests
         Assert.Equal("pepe", _subscriber.Received?.Name);
         Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
         Assert.Empty(_producer.Produced);
+    }
+
+    [Fact]
+    public async Task StartAsync_AnEventWithAConsumersHeaderWithoutAValue_RunsTheSubscriber()
+    {
+        // a header without a value (a foreign producer can send one) targets nobody, as an absent one: it
+        // must not break the filter.
+        ConsumerFake consumer = new ConsumerFake(
+            Deliveries.NullHeader(new TestEvent("pepe"), TransportHeaders.AggregateConsumers));
+
+        await Drive(Worker(consumer), consumer);
+
+        Assert.Equal("pepe", _subscriber.Received?.Name);
+        Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
     }
 }

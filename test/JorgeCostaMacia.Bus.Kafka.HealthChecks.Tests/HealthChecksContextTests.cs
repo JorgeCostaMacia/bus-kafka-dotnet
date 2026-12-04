@@ -1,8 +1,10 @@
 using JorgeCostaMacia.Bus.Kafka.HealthChecks.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.HealthChecks.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 using BusHealth = JorgeCostaMacia.Bus.Kafka.Infrastructure.BusHealth;
+using IBrokerProbe = JorgeCostaMacia.Bus.Kafka.Infrastructure.IBrokerProbe;
 
 namespace JorgeCostaMacia.Bus.Kafka.HealthChecks.Tests;
 
@@ -13,6 +15,7 @@ public sealed class HealthChecksContextTests
         ServiceCollection services = new ServiceCollection();
 
         services.AddSingleton<BusHealth>(new BusHealth());
+        services.AddSingleton<IBrokerProbe>(new BrokerProbeFake());
         add(services.AddHealthChecks());
 
         return services.BuildServiceProvider();

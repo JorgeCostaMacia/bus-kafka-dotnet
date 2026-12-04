@@ -1,6 +1,6 @@
 # JorgeCostaMacia.Bus.Kafka.Retry.Quartz
 
-**Quartz-backed delayed retry for `JorgeCostaMacia.Bus.Kafka`** — a persistent, clustered `IRetryScheduler` that parks a failed delivery as a durable [Quartz](https://www.nuget.org/packages/Quartz/) job and re-produces it to its topic when the delay elapses — retrying every five minutes while the produce keeps failing, then staying parked as a dead-letter. The bus's immediate retries (a `00:00` interval) requeue through Kafka; the **positive** intervals of the retry ladder go through this scheduler. Register the scheduler on the **sending** service; the **worker fleet** just runs Quartz against the shared store.
+**Quartz-backed delayed retry for `JorgeCostaMacia.Bus.Kafka`** — a persistent, clustered `IRetryScheduler` that parks a failed delivery as a durable [Quartz](https://www.nuget.org/packages/Quartz/) job and re-produces it to its topic when the delay elapses — retrying every five minutes while the produce keeps failing, then staying parked as a dead-letter. The bus's immediate retries (a `00:00` interval) requeue through Kafka; the **positive** intervals of the retry ladder go through this scheduler. Register the scheduler on the service whose **handlers retry**; the **worker fleet** runs Quartz against the shared store.
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.Retry.Quartz.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Retry.Quartz/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.Retry.Quartz.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Retry.Quartz/)
@@ -17,13 +17,16 @@ dotnet add package JorgeCostaMacia.Bus.Kafka.Retry.Quartz
 
 ## Usage
 
-This package is **agnostic to the Quartz store** — you configure Quartz (its store, clustering and serialization) as usual; it only plugs the retry `IRetryScheduler` and its job onto that scheduler. The store must be **persistent and shared** between the sending service and the worker fleet: scheduling commits to the store *before* the delivery is acked, so an in-memory store would drop the retry on a restart.
+This package is **agnostic to the Quartz store** — you configure Quartz (its store, clustering and serialization) as usual; it only plugs the retry `IRetryScheduler` and its job onto that scheduler. The store must be **persistent and shared** between the handling service and the worker fleet: scheduling commits to the store *before* the delivery is acked, so an in-memory store would drop the retry on a restart.
 
-**Sending service** — parks delayed retries as Quartz jobs:
+**Handling service** — its handlers' positive retry intervals park as Quartz jobs:
 
 ```csharp
 services
-    .AddBusContext(configuration, producer => producer.AddCommand<PlaceOrder>("orders"), consumer => consumer.AddCommandHandler<PlaceOrder, PlaceOrderHandler>("orders.handler"))
+    .AddBusContext(configuration,
+        producer => producer.AddCommand<PlaceOrder>("orders"),
+        consumer => consumer.AddCommandHandler<PlaceOrder, PlaceOrderHandler>("orders.handler",
+            retryIntervals: ImmutableList.Create(TimeSpan.Zero, TimeSpan.FromMinutes(5))))
     .AddQuartz(q => q.UsePersistentStore(store =>
     {
         store.UsePostgres(/* connection string */);   // any provider
@@ -34,7 +37,7 @@ services
     .AddRetryContext();                                // registers the Quartz-backed IRetryScheduler
 ```
 
-**Worker fleet** — runs Quartz against the *same* store; fires the jobs and re-produces the message. It needs the bus producer registered so the job can produce; no extra retry registration — Quartz's DI job factory resolves the job on its own:
+**Worker fleet** — runs Quartz against the *same* store; fires the jobs and re-produces the message. It needs the bus registered (`AddBusContext` with its `Bus:Producer` section), with write access to the topics, so the job can produce: without it every fire fails and the job ends parked as a dead-letter. No extra retry registration — Quartz's DI job factory resolves the job on its own:
 
 ```csharp
 services
@@ -43,20 +46,21 @@ services
     .AddQuartzHostedService();
 ```
 
-Each parked retry is a **durable** job grouped under its topic, named `messageId:retryCount` (traceable; the same delivery parked twice just overwrites itself) and described with the failing consumer group id. Its single trigger fires the produce **exactly at the scheduled time**, then repeats it **every five minutes** while it keeps failing — four re-executions after the first fire, the same semantics as the bus's retries. A successful produce deletes the job; with the attempts exhausted Quartz completes the trigger and the durable job stays **parked as the dead-letter**: trigger-less, visible in the store, re-firable with `IScheduler.TriggerJob` (it deletes itself when a re-fire finally succeeds). The produce exception bubbles out of the job, so any Quartz job listeners (e.g. `JorgeCostaMacia.Quartz.Serilog`) observe every failed attempt.
+Each parked retry is a **durable** job grouped under its topic, named `groupId:messageId:retryCount` (traceable; the same delivery parked twice just overwrites itself, and the subscriber groups of one event never overwrite each other) and described with the failing consumer group id. Its single trigger fires the produce **exactly at the scheduled time**, then repeats it **every five minutes** while it keeps failing — four re-executions after the first fire, the same semantics as the bus's retries. The trigger has no Quartz retry policy (`RetryPolicy.None`), so only that schedule fires it, and the job is `[DisallowConcurrentExecution]`: a recovered fire, a manual re-fire or a late repetition waits for a running fire. The produce does not take the shutdown token, since the client delivers a canceled produce anyway: a fire that has started finishes its produce, and deletes its job when it succeeds. A successful produce deletes the job; with the attempts exhausted Quartz completes the trigger and the durable job stays **parked as the dead-letter**: trigger-less, visible in the store, re-firable with `IScheduler.TriggerJob` (it deletes itself when a re-fire finally succeeds). The produce exception bubbles out of the job, so any Quartz job listeners (e.g. `JorgeCostaMacia.Quartz.Serilog`) observe every failed attempt.
 
 ### Finding and replaying dead-letters
 
-A dead-letter is a **durable job with no trigger** left in the store. List them straight from the Quartz tables (Postgres, default prefix):
+A dead-letter is a **durable retry job with no trigger** left in the store. List them straight from the Quartz tables (Postgres, default prefix); the filter on the job class leaves out the application's own durable jobs:
 
 ```sql
-SELECT jd.job_name, jd.job_group, jd.description   -- messageId:retryCount, topic, failing group id
+SELECT jd.job_name, jd.job_group, jd.description   -- groupId:messageId:retryCount, topic, failing group id
 FROM qrtz_job_details jd
 LEFT JOIN qrtz_triggers t
   ON  t.sched_name = jd.sched_name
   AND t.job_name  = jd.job_name
   AND t.job_group = jd.job_group
 WHERE jd.is_durable = true
+  AND jd.job_class_name LIKE 'JorgeCostaMacia.Bus.Kafka.Retry.Quartz.Infrastructure.RetryJob%'
   AND t.trigger_name IS NULL;                       -- no trigger => the retry ladder is exhausted
 ```
 
@@ -70,7 +74,7 @@ await scheduler.TriggerJob(new JobKey(jobName, jobGroup), cancellationToken);
 
 The **.NET 10** or **.NET 11** SDK.
 
-Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the bus over Kafka) and [Quartz](https://www.nuget.org/packages/Quartz/) transitively.
+Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the bus over Kafka) and [Quartz](https://www.nuget.org/packages/Quartz/) transitively. The samples also use the Quartz packages for dependency injection and hosting ([Quartz.Extensions.DependencyInjection](https://www.nuget.org/packages/Quartz.Extensions.DependencyInjection/), [Quartz.Extensions.Hosting](https://www.nuget.org/packages/Quartz.Extensions.Hosting/)) and for the serializer ([Quartz.Serialization.SystemTextJson](https://www.nuget.org/packages/Quartz.Serialization.SystemTextJson/)), plus the store's database provider (for example [Npgsql](https://www.nuget.org/packages/Npgsql/)): reference those that the application uses.
 
 ## About
 

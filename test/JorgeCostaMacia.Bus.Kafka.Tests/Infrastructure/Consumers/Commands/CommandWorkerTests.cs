@@ -242,6 +242,80 @@ public sealed class CommandWorkerTests
     }
 
     [Fact]
+    public async Task StartAsync_TheSubscribeFails_StopsTheApplication()
+    {
+        // a consumer that cannot subscribe would stay deaf: it stops the application, as a fatal error does.
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")))
+        {
+            SubscribeFailure = new KafkaException(ErrorCode.Local_InvalidArg)
+        };
+        CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(consumer);
+
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(Timeout.Infinite, _lifetime.ApplicationStopping)
+            .ContinueWith(_ => { }, TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await worker.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(_lifetime.StopRequested);
+        Assert.Null(_handler.Received);
+        Assert.True(consumer.Disposed);
+    }
+
+    [Fact]
+    public async Task StopAsync_TheCloseFails_StillDisposesTheConsumer()
+    {
+        // a close that throws (after a fatal error, for example) must not fail the host's stop.
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")))
+        {
+            CloseFailure = new KafkaException(ErrorCode.Local_Fatal)
+        };
+
+        await Drive(Worker(consumer), consumer);
+
+        Assert.True(consumer.Closed);
+        Assert.True(consumer.Disposed);
+    }
+
+    [Fact]
+    public async Task StartAsync_ShutdownDuringTheErrorLane_LeavesItUnackedWithoutAFaultPark()
+    {
+        // the app shuts down while the error lane requeues a failed delivery: the canceled requeue is not a
+        // failure, so nothing is handed to the fault lane — a canceled produce of the real client is still
+        // delivered, and a fault park after it would be a false one. The restart redelivers it.
+        _handler.Failure = new InvalidOperationException("boom");
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")));
+        CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(
+            consumer,
+            ImmutableList.Create(TimeSpan.Zero));
+        _producer.Stop = () => worker.StopAsync(TestContext.Current.CancellationToken);
+
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        Task stop = await _producer.Stopping.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await stop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(new string[] { Deliveries.Topic }, _producer.Attempted);
+        Assert.Empty(consumer.Stored);
+        Assert.True(consumer.Disposed);
+        Assert.False(_lifetime.StopRequested);
+    }
+
+    [Fact]
+    public async Task StartAsync_HandlerThrowsOnADeliveryWithAHeaderWithoutAValue_StillRequeuesIt()
+    {
+        // a foreign header without a value must not break the retry's header copy.
+        _handler.Failure = new InvalidOperationException("boom");
+        ConsumerFake consumer = new ConsumerFake(Deliveries.NullHeader(new TestCommand("pepe"), "foreign"));
+
+        await Drive(Worker(consumer, ImmutableList.Create(TimeSpan.Zero)), consumer);
+
+        (string topic, Message<Null, byte[]> message) = Assert.Single(_producer.Produced);
+        Assert.Equal(Deliveries.Topic, topic);
+        Assert.Null(Assert.Single(message.Headers, header => header.Key == "foreign").GetValueBytes());
+        Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
+    }
+
+    [Fact]
     public async Task StartAsync_ATransientConsumeError_BacksOffAndKeepsConsuming()
     {
         // a non-fatal ConsumeException is the client reconnecting on its own: the loop backs off and
@@ -412,12 +486,13 @@ public sealed class CommandWorkerTests
 
         await worker.StartAsync(TestContext.Current.CancellationToken);
 
-        // slot taken → parked before consuming: nothing handled yet.
+        // slot taken → parked before subscribing: no partition held unread, nothing handled yet.
         await Assert.ThrowsAsync<TimeoutException>(
             () => consumer.Drained.WaitAsync(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken));
         Assert.Null(_handler.Received);
+        Assert.Null(consumer.SubscribedTopic);
 
-        // a slot frees → the worker connects and consumes.
+        // a slot frees → the worker subscribes and consumes.
         gate.Release();
 
         await consumer.Drained.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);

@@ -1,19 +1,23 @@
 using System.Collections.Immutable;
+using System.Text.Json;
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
 /// Chaos test for the record-at-a-time failure isolation the ETL relies on: a single batch mixes good
 /// records with poison ones (a handler that throws), and the bus must handle <b>every</b> good record
-/// while isolating each poison one to <c>{topic}.error</c> — a failing record never stalls nor drops
-/// the good records around it ("if one fails, the other 999 still go through"). The good count is
-/// awaited through a shared probe; the poison isolation is read back straight from the broker.
+/// while isolating <b>every</b> poison one to <c>{topic}.error</c> — a failing record never stalls nor
+/// drops the good records around it ("if one fails, the other 999 still go through"). The good count is
+/// awaited through a shared probe; the poison isolation is read back straight from the broker. The test
+/// creates the topic and its <c>.error</c> topic before the host starts, and fails at once when the bus
+/// logs that it could not park a poison record.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class FailureIsolationTests : IClassFixture<KafkaFixture>
@@ -33,16 +37,21 @@ public sealed class FailureIsolationTests : IClassFixture<KafkaFixture>
         _fixture = fixture;
     }
 
-    /// <summary>Every good record in a batch is handled and each poison record is parked, without a failure stalling
-    /// the batch.</summary>
+    /// <summary>Every good record in a batch is handled and every poison record is parked, without a failure
+    /// stalling the batch.</summary>
     [Fact]
     public async Task Send_ABatchMixingGoodAndPoisonRecords_HandlesEveryGoodOneAndIsolatesThePoisonWithoutStalling()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         IConfiguration configuration = _fixture.BuildConfiguration();
         IsolationProbe probe = new IsolationProbe();
+        LogCapture logs = new LogCapture();
+        HashSet<string> poison = new HashSet<string>();
+
+        await Broker.CreateTopicsAsync(configuration, new string[] { Topic, ErrorTopic }, cancellationToken);
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(logs);
         builder.Services.AddSingleton(probe);
         builder.Services.AddBusContext(
             configuration,
@@ -70,7 +79,10 @@ public sealed class FailureIsolationTests : IClassFixture<KafkaFixture>
                 {
                     if (index % PoisonEvery == 0)
                     {
-                        await bus.Send(new IsolationCommand($"poison-{index}"), cancellationToken);
+                        string payload = $"poison-{index}";
+
+                        poison.Add(payload);
+                        await bus.Send(new IsolationCommand(payload), cancellationToken);
                     }
 
                     await bus.Send(new IsolationCommand($"good-{index}"), cancellationToken);
@@ -83,19 +95,48 @@ public sealed class FailureIsolationTests : IClassFixture<KafkaFixture>
                 Task.Delay(TimeSpan.FromSeconds(180), cancellationToken));
             Assert.True(
                 completed == probe.AllGoodHandled,
-                $"Only {probe.GoodHandled} of {Good} good records were handled within 180 seconds — a poison record stalled or dropped the batch.");
+                $"Only {probe.GoodHandled} of {Good} good records were handled within 180 seconds — "
+                + "a poison record stalled or dropped the batch.");
 
-            // And the poison is isolated, not silently lost: at least one landed on the error lane.
-            ConsumeResult<Ignore, byte[]>? parked = await Broker.WaitForParkedAsync(
+            // And every poison record is isolated, not silently lost: each one lands on the error lane.
+            IReadOnlyList<ConsumeResult<Ignore, byte[]>> parked = await Broker.WaitForParkedAsync(
                 configuration,
                 ErrorTopic,
+                read => poison.IsSubsetOf(Payloads(read)),
                 TimeSpan.FromSeconds(180),
+                logs,
                 cancellationToken);
-            Assert.True(parked is not null, $"No poison record was parked to '{ErrorTopic}'.");
+
+            HashSet<string> parkedPayloads = Payloads(parked);
+            Assert.True(
+                poison.IsSubsetOf(parkedPayloads),
+                $"Only {parkedPayloads.Count} of {poison.Count} poison records were parked to '{ErrorTopic}' in 180s.");
+            Assert.All(parkedPayloads, payload => Assert.Contains(payload, poison));
         }
         finally
         {
             await host.StopAsync(cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The distinct payloads of the parked deliveries. A parked body is the bus's <c>CommandError</c> in
+    /// camelCase JSON, with the failed command under <c>message</c>, so the payload is read at
+    /// <c>message.payload</c>.
+    /// </summary>
+    /// <param name="parked">The deliveries read from the error topic.</param>
+    /// <returns>The payload of each parked command.</returns>
+    private static HashSet<string> Payloads(IReadOnlyList<ConsumeResult<Ignore, byte[]>> parked)
+    {
+        HashSet<string> payloads = new HashSet<string>();
+
+        foreach (ConsumeResult<Ignore, byte[]> result in parked)
+        {
+            using JsonDocument body = JsonDocument.Parse(result.Message.Value);
+
+            payloads.Add(body.RootElement.GetProperty("message").GetProperty("payload").GetString()!);
+        }
+
+        return payloads;
     }
 }

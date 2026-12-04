@@ -54,7 +54,7 @@ public sealed class RetrySchedulerTests
     }
 
     [Fact]
-    public async Task Schedule_AFailedDelivery_KeysTheJobByMessageIdAndRetryCountUnderTheTopic()
+    public async Task Schedule_AFailedDelivery_KeysTheJobByGroupMessageIdAndRetryCountUnderTheTopic()
     {
         Guid messageId = Guid.NewGuid();
         ISchedulerFactory factory = Factory();
@@ -69,7 +69,7 @@ public sealed class RetrySchedulerTests
 
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
         IJobDetail? job = await scheduler.GetJobDetail(
-            new JobKey($"{messageId}:2", Topic),
+            new JobKey($"{GroupId}:{messageId}:2", Topic),
             TestContext.Current.CancellationToken);
 
         Assert.NotNull(job);
@@ -95,7 +95,7 @@ public sealed class RetrySchedulerTests
 
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
         IJobDetail? job = await scheduler.GetJobDetail(
-            new JobKey($"{messageId}:2", Topic),
+            new JobKey($"{GroupId}:{messageId}:2", Topic),
             TestContext.Current.CancellationToken);
 
         Assert.NotNull(job);
@@ -117,7 +117,7 @@ public sealed class RetrySchedulerTests
             TestContext.Current.CancellationToken);
 
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
-        JobKey key = new JobKey($"{messageId}:1", Topic);
+        JobKey key = new JobKey($"{GroupId}:{messageId}:1", Topic);
         IJobDetail job = (await scheduler.GetJobDetail(key, TestContext.Current.CancellationToken))!;
         ITrigger trigger = Assert.Single(await scheduler.GetTriggersOfJob(key, TestContext.Current.CancellationToken));
 
@@ -142,7 +142,7 @@ public sealed class RetrySchedulerTests
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
         ITrigger trigger = Assert.Single(
             await scheduler.GetTriggersOfJob(
-                new JobKey($"{messageId}:1", Topic),
+                new JobKey($"{GroupId}:{messageId}:1", Topic),
                 TestContext.Current.CancellationToken));
 
         Assert.Equal(new DateTimeOffset(_scheduledAt), trigger.StartTimeUtc);
@@ -168,7 +168,7 @@ public sealed class RetrySchedulerTests
         ISimpleTrigger trigger = Assert.IsAssignableFrom<ISimpleTrigger>(
             Assert.Single(
                 await scheduler.GetTriggersOfJob(
-                    new JobKey($"{messageId}:1", Topic),
+                    new JobKey($"{GroupId}:{messageId}:1", Topic),
                     TestContext.Current.CancellationToken)));
 
         Assert.Equal(TimeSpan.FromMinutes(5), trigger.RepeatInterval);
@@ -191,7 +191,7 @@ public sealed class RetrySchedulerTests
 
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
         IJobDetail job = (await scheduler.GetJobDetail(
-            new JobKey($"{messageId}:0", Topic),
+            new JobKey($"{GroupId}:{messageId}:0", Topic),
             TestContext.Current.CancellationToken))!;
 
         Assert.Equal(Topic, job.JobDataMap.GetString(RetryJob.TopicKey));
@@ -222,7 +222,7 @@ public sealed class RetrySchedulerTests
 
         IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
         IJobDetail job = (await scheduler.GetJobDetail(
-            new JobKey($"{messageId}:0", Topic),
+            new JobKey($"{GroupId}:{messageId}:0", Topic),
             TestContext.Current.CancellationToken))!;
         List<KeyValuePair<string, byte[]?>> decoded = JsonSerializer.Deserialize<List<KeyValuePair<string, byte[]?>>>(
             job.JobDataMap.GetString(RetryJob.HeadersKey)!)!;
@@ -262,7 +262,7 @@ public sealed class RetrySchedulerTests
             await scheduler.GetJobKeys(GroupMatcher<JobKey>.GroupEquals(Topic), TestContext.Current.CancellationToken));
         ITrigger trigger = Assert.Single(await scheduler.GetTriggersOfJob(key, TestContext.Current.CancellationToken));
 
-        Assert.Equal($"{messageId}:1", key.Name);
+        Assert.Equal($"{GroupId}:{messageId}:1", key.Name);
         Assert.Equal(new DateTimeOffset(_scheduledAt.AddMinutes(10)), trigger.StartTimeUtc);
     }
 
@@ -283,6 +283,66 @@ public sealed class RetrySchedulerTests
         JobKey key = Assert.Single(
             await scheduler.GetJobKeys(GroupMatcher<JobKey>.GroupEquals(Topic), TestContext.Current.CancellationToken));
 
-        Assert.Matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:0$", key.Name);
+        Assert.Matches(
+            @"^orders\.handler:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:0$",
+            key.Name);
+    }
+
+    [Fact]
+    public async Task Schedule_TheSameEventForTwoSubscribers_ParksOneJobEach()
+    {
+        // two consumer groups fail the same delivery at the same step: each one parks its own retry, and
+        // the second park must not replace the first.
+        Guid messageId = Guid.NewGuid();
+        ISchedulerFactory factory = Factory();
+        RetryScheduler sut = new RetryScheduler(factory);
+
+        await sut.Schedule(
+            Topic,
+            GroupId,
+            "body"u8.ToArray(),
+            Headers(messageId, 1),
+            _scheduledAt,
+            TestContext.Current.CancellationToken);
+        await sut.Schedule(
+            Topic,
+            "orders.audit",
+            "body"u8.ToArray(),
+            Headers(messageId, 1),
+            _scheduledAt,
+            TestContext.Current.CancellationToken);
+
+        IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
+        IReadOnlyCollection<JobKey> keys = await scheduler.GetJobKeys(
+            GroupMatcher<JobKey>.GroupEquals(Topic),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            new string[] { $"orders.audit:{messageId}:1", $"{GroupId}:{messageId}:1" },
+            keys.Select(key => key.Name).Order());
+    }
+
+    [Fact]
+    public async Task Schedule_AFailedDelivery_GivesTheTriggerNoRetryPolicy()
+    {
+        // a retry policy that the application sets as the scheduler's default must not add fires to the ladder.
+        Guid messageId = Guid.NewGuid();
+        ISchedulerFactory factory = Factory();
+
+        await new RetryScheduler(factory).Schedule(
+            Topic,
+            GroupId,
+            "body"u8.ToArray(),
+            Headers(messageId, 1),
+            _scheduledAt,
+            TestContext.Current.CancellationToken);
+
+        IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
+        ITrigger trigger = Assert.Single(
+            await scheduler.GetTriggersOfJob(
+                new JobKey($"{GroupId}:{messageId}:1", Topic),
+                TestContext.Current.CancellationToken));
+
+        Assert.Same(RetryPolicy.None, trigger.RetryPolicy);
     }
 }

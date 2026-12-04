@@ -34,10 +34,12 @@ public sealed class BusTests
     }
 
     [Fact]
-    public async Task Send_UnmappedType_Throws()
+    public async Task Send_UnmappedType_FailsTheReturnedTask()
     {
-        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => CreateSut().Send(new TestCommand("pepe"), TestContext.Current.CancellationToken));
+        // the failure is in the task, never thrown by the call itself.
+        Task send = CreateSut().Send(new TestCommand("pepe"), TestContext.Current.CancellationToken);
+
+        InvalidOperationException exception = await Assert.ThrowsAsync<InvalidOperationException>(() => send);
 
         Assert.Contains(typeof(TestCommand).FullName!, exception.Message);
     }

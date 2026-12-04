@@ -25,8 +25,9 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 /// malformed delivery — or an error handler that reports <see cref="ErrorResult.Faulted"/> — is
 /// handed to the fault handler. The concrete consumers plug in only what differs — building their
 /// context, invoking their handler, resolving their error and fault handlers from the scope, and the
-/// pub/sub-only consumer-side filtering. On shutdown the loop is cancelled and the consumer closed
-/// gracefully.
+/// pub/sub-only consumer-side filtering. The consumer subscribes only once it holds a startup slot. On
+/// shutdown the loop is cancelled and the consumer closed gracefully; a failed close is logged and the
+/// consumer still disposed.
 /// </summary>
 /// <typeparam name="TContext">The context type delivered to the handler.</typeparam>
 /// <typeparam name="THandler">The handler type resolved per delivery.</typeparam>
@@ -95,12 +96,10 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
         GroupId = groupId;
     }
 
-    /// <summary>Builds the consumer, subscribes to the topic and launches the consumer loop.</summary>
+    /// <summary>Launches the consumer loop, which subscribes to the topic once it has its startup slot.</summary>
     /// <param name="cancellationToken">A token to cancel startup.</param>
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _consumer.Subscribe(_topic);
-
         _cancellation = new CancellationTokenSource();
         CancellationToken token = _cancellation.Token;
 
@@ -142,8 +141,23 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
             return;
         }
 
-        _consumer.Close();
-        _consumer.Dispose();
+        // a close that fails (after a fatal error, or with a callback's exception to rethrow) must not fail
+        // the host's stop: it is logged, and the consumer is disposed all the same.
+        try
+        {
+            _consumer.Close();
+        }
+        catch (Exception exception)
+        {
+            using (BusLogger.DescriptionContext(BusLoggerDescriptions.WorkerStopped))
+            {
+                _logger.LogWarning(exception, "CloseFailed");
+            }
+        }
+        finally
+        {
+            _consumer.Dispose();
+        }
 
         _cancellation.Dispose();
         _cancellation = null;
@@ -286,6 +300,31 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
         using IDisposable scope = BusLogger.WorkerContext(_topic, GroupId);
 
         await AwaitStartupSlot(cancellationToken);
+
+        // subscribed only with the slot: a consumer that joins its group is assigned partitions, and it
+        // must read them at once, not hold them unread while it waits for its turn.
+        // A subscribe that fails (an invalid topic name) would leave the consumer deaf: it stops the
+        // application, as a fatal consume error does.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        try
+        {
+            _consumer.Subscribe(_topic);
+        }
+        catch (Exception exception)
+        {
+            using (BusLogger.DescriptionContext(BusLoggerDescriptions.ApplicationStopped))
+            {
+                _logger.LogCritical(exception, "SubscribeFailed");
+            }
+
+            _lifetime.StopApplication();
+
+            return;
+        }
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -451,6 +490,12 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
         {
             case ErrorResult.Retried or ErrorResult.Scheduled or ErrorResult.Parked:
                 Store(result);
+                break;
+
+            // a shutdown during the error lane is not a failure: its produce or schedule was canceled, not
+            // refused. The delivery stays unacked for a restart to redeliver, and nothing goes to the
+            // fault lane.
+            case ErrorResult.Unhandled when cancellationToken.IsCancellationRequested:
                 break;
 
             case ErrorResult.Faulted or ErrorResult.Unhandled:

@@ -134,4 +134,24 @@ public sealed class TransportTests
         Assert.Equal("value"u8.ToArray(), original);
         Assert.Equal("value", transport.GetHeaderString("key"));
     }
+
+    [Fact]
+    public void CloneHeaders_AHeaderWithoutAValue_CopiesItWithoutAValue()
+    {
+        Transport transport = CreateSut(new Headers { new Header("key", null) });
+
+        Headers cloned = transport.CloneHeaders();
+
+        Assert.Null(Assert.Single(cloned).GetValueBytes());
+    }
+
+    [Fact]
+    public void DecodeHeaders_AHeaderWithoutAValue_RendersAnEmptyText()
+    {
+        Transport transport = CreateSut(new Headers { new Header(TransportHeaders.MessageId, null) });
+
+        Assert.Equal(
+            new KeyValuePair<string, string>(TransportHeaders.MessageId, string.Empty),
+            Assert.Single(transport.DecodeHeaders()));
+    }
 }

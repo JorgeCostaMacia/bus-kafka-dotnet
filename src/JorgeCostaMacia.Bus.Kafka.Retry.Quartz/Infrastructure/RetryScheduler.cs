@@ -21,10 +21,16 @@ namespace JorgeCostaMacia.Bus.Kafka.Retry.Quartz.Infrastructure;
 /// parked in the store as the dead-letter, with no conversion write (see <see cref="RetryJob"/>).
 /// </para>
 /// <para>
-/// The job is keyed <c>{messageId}:{retryCount}</c> in the topic's group and parked with
+/// The job is keyed <c>{groupId}:{messageId}:{retryCount}</c> in the topic's group and parked with
 /// <c>replace</c> — last write wins: an at-least-once duplicate delivery of the same failure
 /// re-parks the same key, overwriting job and trigger with a fresh ladder (and reviving a
-/// dead-letter parked under that key instead of silently skipping it).
+/// dead-letter parked under that key instead of silently skipping it). The consumer group keeps the
+/// subscribers of one event apart: each one that fails the same delivery parks its own retry,
+/// targeted to it.
+/// </para>
+/// <para>
+/// The trigger takes <see cref="RetryPolicy.None"/>, so a retry policy that the application sets as
+/// the scheduler's default never adds fires to the ladder above.
 /// </para>
 /// </remarks>
 internal sealed class RetryScheduler : IRetryScheduler
@@ -54,7 +60,7 @@ internal sealed class RetryScheduler : IRetryScheduler
     {
         IScheduler scheduler = await _schedulerFactory.GetScheduler(cancellationToken);
 
-        string identity = $"{MessageId(headers)}:{RetryCount(headers)}";
+        string identity = $"{groupId}:{MessageId(headers)}:{RetryCount(headers)}";
 
         IJobDetail job = JobBuilder.Create<RetryJob>()
             .WithIdentity(identity, topic)
@@ -78,6 +84,7 @@ internal sealed class RetryScheduler : IRetryScheduler
             // down (e.g. a maintenance window) runs on recovery instead of being skipped — no delivery
             // silently dropped. Left implicit on purpose; stated here so it reads as a choice, not an oversight.
             .WithSimpleSchedule(schedule => schedule.WithInterval(_interval).WithRepeatCount(Attempts))
+            .WithRetryPolicy(RetryPolicy.None)
             .Build();
 
         // last write wins: an at-least-once duplicate of the same failure re-parks the same key —

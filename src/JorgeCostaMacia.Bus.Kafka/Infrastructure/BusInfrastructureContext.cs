@@ -75,11 +75,13 @@ internal static class BusInfrastructureContext
                     provider.GetRequiredService<ILogger<AdminWorker>>()));
         }
 
-        // the broker-reachability tracker the transport feeds and the health-check package reads —
-        // TryAdd, so registering both the bus and the check (in any order) shares the one instance.
+        // the broker-reachability tracker that the transport feeds and the health-check package reads, and the
+        // probe that the check runs while it is down.
         services.TryAddSingleton<BusHealth>();
 
         services.AddSingleton(provider => CreateProducer(provider, producerConfigurator.ProducerConfig));
+        services.AddSingleton<IBrokerProbe>(
+            provider => new BrokerProbe(provider.GetRequiredService<IProducer<Null, byte[]>>()));
         services.AddSingleton<IProducer>(
             provider => new Producer(
                 provider.GetRequiredService<IProducer<Null, byte[]>>(),

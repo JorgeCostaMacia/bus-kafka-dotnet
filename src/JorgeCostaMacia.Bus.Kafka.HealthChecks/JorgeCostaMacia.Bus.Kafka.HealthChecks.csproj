@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<Description>Health check for JorgeCostaMacia.Bus.Kafka — reports whether the bus reaches the Kafka brokers, fed by the client's all-brokers-down signal and by every successful produce or consumed delivery, for ASP.NET Core health endpoints (liveness/readiness). Separate package so the transport stays free of the HealthChecks dependency.</Description>
+		<Description>Health check for JorgeCostaMacia.Bus.Kafka — reports whether the bus reaches the Kafka brokers, fed by the client's all-brokers-down signal and by every successful produce or consumed delivery, and probing the cluster while it is down, for ASP.NET Core health endpoints (liveness/readiness). Separate package so the transport stays free of the HealthChecks dependency.</Description>
 		<PackageTags>bus,kafka,healthchecks,messaging</PackageTags>
 	</PropertyGroup>
 

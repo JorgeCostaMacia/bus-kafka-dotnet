@@ -41,8 +41,18 @@ internal sealed class BusHealth
         }
     }
 
-    /// <summary>Reports the brokers reachable — a successful produce or consumed delivery; stamps
-    /// <see cref="ChangedAt"/> only on an actual flip.</summary>
+    /// <summary>The state and the instant it last changed, read together.</summary>
+    /// <returns>Whether the brokers are reachable, and the UTC instant of the last change.</returns>
+    public (bool IsUp, DateTime ChangedAt) Snapshot()
+    {
+        lock (_gate)
+        {
+            return (_isUp, _changedAt);
+        }
+    }
+
+    /// <summary>Reports the brokers reachable — a successful produce, a consumed delivery or a broker probe that
+    /// answered; stamps <see cref="ChangedAt"/> only on an actual flip.</summary>
     public void Up() => Set(up: true);
 
     /// <summary>Reports every broker unreachable — the client's <c>AllBrokersDown</c>; stamps <see cref="ChangedAt"/>

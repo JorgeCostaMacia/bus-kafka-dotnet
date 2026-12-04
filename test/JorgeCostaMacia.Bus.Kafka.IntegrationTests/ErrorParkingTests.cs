@@ -5,19 +5,21 @@ using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
 /// End-to-end proof of the error lane: a command whose handler always throws, with a retry ladder that
 /// exhausts, is parked to <c>{topic}.error</c> — the terminal park. The assertion reads the message
-/// back straight from the broker (a bare consumer on a throwaway group at
-/// <see cref="AutoOffsetReset.Earliest"/>, bypassing the bus), so it observes the parked error truly
-/// sitting on the lazily-born <c>.error</c> topic, stamped with the failing group as its error group.
-/// Exercises <c>CommandErrorHandler.ParkError</c> end to end.
+/// back straight from the broker (a bare consumer assigned to the topic's partitions at
+/// <see cref="Offset.Beginning"/>, bypassing the bus), so it observes the parked error truly sitting on
+/// the <c>.error</c> topic, stamped with the failing group as its error group. Exercises
+/// <c>CommandErrorHandler.ParkError</c> end to end.
 /// <para>
-/// Kafka caveat vs the RabbitMQ mirror: the park lane is a TOPIC, not a queue, so the readback joins a
-/// fresh consumer group at <see cref="AutoOffsetReset.Earliest"/> and reads it from offset zero.
+/// Kafka caveat vs the RabbitMQ mirror: the park lane is a TOPIC, not a queue. The test creates the
+/// topic and its <c>.error</c> topic before the host starts, and reads the park topic from offset zero.
+/// It fails at once when the bus logs that it could not park the failure.
 /// </para>
 /// </summary>
 [Trait("Category", "Integration")]
@@ -47,8 +49,12 @@ public sealed class ErrorParkingTests : IClassFixture<KafkaFixture>
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         IConfiguration configuration = _fixture.BuildConfiguration();
+        LogCapture logs = new LogCapture();
+
+        await Broker.CreateTopicsAsync(configuration, new string[] { Topic, ErrorTopic }, cancellationToken);
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(logs);
         builder.Services.AddBusContext(
             configuration,
             producer => producer.AddCommand<ParkingCommand>(Topic),
@@ -73,6 +79,7 @@ public sealed class ErrorParkingTests : IClassFixture<KafkaFixture>
                 configuration,
                 ErrorTopic,
                 TimeSpan.FromSeconds(120),
+                logs,
                 cancellationToken);
 
             Assert.True(parked is not null, $"Nothing was parked to '{ErrorTopic}' within 120 seconds.");

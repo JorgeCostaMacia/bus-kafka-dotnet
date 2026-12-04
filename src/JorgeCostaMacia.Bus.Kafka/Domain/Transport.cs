@@ -80,10 +80,15 @@ public sealed record Transport : ITransport
             .ToImmutableList();
 
     /// <summary>Decodes one header's value: a GUID for the envelope's binary GUID keys, best-effort UTF-8
-    /// otherwise.</summary>
+    /// otherwise; an empty text for a header without a value (a foreign producer can send one).</summary>
     private static string Decode(IHeader header)
     {
-        byte[] value = header.GetValueBytes();
+        byte[]? value = header.GetValueBytes();
+
+        if (value is null)
+        {
+            return string.Empty;
+        }
 
         return TransportHeaders.GuidHeaders.Contains(header.Key) && value.Length == 16
             ? new Guid(value).ToString()
@@ -101,7 +106,10 @@ public sealed record Transport : ITransport
 
         foreach (IHeader header in Headers)
         {
-            clonedHeaders.Add(header.Key, (byte[])header.GetValueBytes().Clone());
+            // a header without a value (a foreign producer can send one) is copied without a value.
+            byte[]? value = header.GetValueBytes();
+
+            clonedHeaders.Add(header.Key, value is null ? null : (byte[])value.Clone());
         }
 
         return clonedHeaders;

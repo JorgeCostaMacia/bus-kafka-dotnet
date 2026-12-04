@@ -5,10 +5,10 @@ using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 
 /// <summary>
-/// A generic command for the recovery / idempotency chaos tests: carries a stable <see cref="Payload"/>
-/// used as the record's identity, so a handler can deduplicate redeliveries (the at-least-once
-/// duplicates a broker outage or a redelivery produces) and the test can assert every distinct record
-/// was handled at least once with none lost.
+/// A generic command for the broker-outage and at-least-once delivery tests: carries a stable
+/// <see cref="Payload"/> used as the record's identity, so a probe can tell a distinct record from a
+/// redelivery (the at-least-once duplicates a broker outage produces) and the test can assert every
+/// distinct record was handled at least once with none lost.
 /// </summary>
 public sealed record ChaosCommand : Command
 {

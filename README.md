@@ -4,7 +4,7 @@
 
 # bus-kafka-dotnet
 
-> The Kafka transport of [JorgeCostaMacia.Bus](https://github.com/JorgeCostaMacia/bus-dotnet) — the command/event bus over Confluent.Kafka, with Quartz-backed delayed retry and health checks — each scoped to a single concern and shipped independently under `JorgeCostaMacia.Bus.Kafka.*`.
+> The Kafka transport of [JorgeCostaMacia.Bus](https://github.com/JorgeCostaMacia/bus-dotnet) — the command/event bus over Confluent.Kafka, with Quartz-backed delayed retry and health checks — each scoped to a single concern and released together, under one version, as `JorgeCostaMacia.Bus.Kafka.*`.
 
 [![License](https://img.shields.io/github/license/JorgeCostaMacia/bus-kafka-dotnet.svg)](LICENSE.txt)
 [![Release](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/release.yml)

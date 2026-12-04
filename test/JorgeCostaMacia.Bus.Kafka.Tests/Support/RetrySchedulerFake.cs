@@ -20,9 +20,10 @@ internal sealed class RetrySchedulerFake : IRetryScheduler
         CancellationToken cancellationToken
     )
     {
+        // a faulted task, never a synchronous throw — the real scheduler is asynchronous.
         if (Failure is not null)
         {
-            throw Failure;
+            return Task.FromException(Failure);
         }
 
         Scheduled.Add((topic, groupId, body, headers, scheduledAt));

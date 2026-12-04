@@ -23,7 +23,7 @@ public sealed class KafkaLoggerTests
 
         (LogLevel Level, string Message) entry = Assert.Single(logger.Logged);
         Assert.Equal(LogLevel.Critical, entry.Level);
-        Assert.Equal("Kafka error.", entry.Message);
+        Assert.Equal("KafkaError", entry.Message);
     }
 
     [Fact]

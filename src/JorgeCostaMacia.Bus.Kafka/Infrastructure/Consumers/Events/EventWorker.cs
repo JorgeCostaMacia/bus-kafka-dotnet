@@ -129,7 +129,9 @@ internal sealed class EventWorker<TEvent, TEventSubscriber> : ConsumerWorker<Eve
             return false;
         }
 
-        if (!result.Message.Headers.TryGetLastBytes(TransportHeaders.AggregateConsumers, out byte[] header))
+        // a header without a value (a foreign producer can send one) targets nobody, as an absent one.
+        if (!result.Message.Headers.TryGetLastBytes(TransportHeaders.AggregateConsumers, out byte[] header)
+            || header is null)
         {
             return false;
         }

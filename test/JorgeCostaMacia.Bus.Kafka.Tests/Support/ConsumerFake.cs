@@ -58,7 +58,21 @@ internal sealed class ConsumerFake : IConsumer
     public void Release() => _park.Set();
 
     /// <inheritdoc />
-    public void Subscribe(string topic) => SubscribedTopic = topic;
+    public void Subscribe(string topic)
+    {
+        if (SubscribeFailure is not null)
+        {
+            throw SubscribeFailure;
+        }
+
+        SubscribedTopic = topic;
+    }
+
+    /// <summary>When set, thrown by the subscribe — an invalid topic name.</summary>
+    public Exception? SubscribeFailure { get; set; }
+
+    /// <summary>When set, thrown by the close — a close after a fatal error.</summary>
+    public Exception? CloseFailure { get; set; }
 
     /// <inheritdoc />
     public ConsumeResult<Ignore, byte[]> Consume(CancellationToken cancellationToken)
@@ -113,7 +127,15 @@ internal sealed class ConsumerFake : IConsumer
     }
 
     /// <inheritdoc />
-    public void Close() => Closed = true;
+    public void Close()
+    {
+        Closed = true;
+
+        if (CloseFailure is not null)
+        {
+            throw CloseFailure;
+        }
+    }
 
     /// <inheritdoc />
     public void Dispose() => Disposed = true;

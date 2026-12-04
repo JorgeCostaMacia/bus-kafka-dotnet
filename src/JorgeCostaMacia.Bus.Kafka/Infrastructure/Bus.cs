@@ -103,8 +103,9 @@ internal sealed class Bus : IBus
         where T : Event
         => Produce(messages, transport, cancellationToken);
 
-    /// <summary>Produces a message with a fresh envelope to its topic.</summary>
-    private Task Produce<TMessage>(
+    /// <summary>Produces a message with a fresh envelope to its topic. Async, as every produce here: an unmapped
+    /// message or a foreign transport fails the returned task, never the call itself.</summary>
+    private async Task Produce<TMessage>(
         TMessage message,
         CancellationToken cancellationToken
     )
@@ -112,11 +113,11 @@ internal sealed class Bus : IBus
     {
         string topic = Topic(message);
 
-        return _producer.Produce(topic, Prepare(topic, message), cancellationToken);
+        await _producer.Produce(topic, Prepare(topic, message), cancellationToken);
     }
 
     /// <summary>Produces a message continuing an inbound flow to its topic.</summary>
-    private Task Produce<TMessage>(
+    private async Task Produce<TMessage>(
         TMessage message,
         ITransport transport,
         CancellationToken cancellationToken
@@ -125,27 +126,29 @@ internal sealed class Bus : IBus
     {
         string topic = Topic(message);
 
-        return _producer.Produce(topic, Prepare(topic, message, transport), cancellationToken);
+        await _producer.Produce(topic, Prepare(topic, message, transport), cancellationToken);
     }
 
     /// <summary>Produces a batch, each with a fresh envelope, to their topics — enqueued in order and awaited
     /// together.</summary>
-    private Task Produce<TMessage>(
+    private async Task Produce<TMessage>(
         IEnumerable<TMessage> messages,
         CancellationToken cancellationToken
     )
         where TMessage : ITracedMessage, IFilteredMessage
-        => _producer.Produce(messages.Select(message => Pair(message)).ToList(), cancellationToken);
+        => await _producer.Produce(messages.Select(message => Pair(message)).ToList(), cancellationToken);
 
     /// <summary>Produces a batch continuing an inbound flow to their topics — enqueued in order and awaited
     /// together.</summary>
-    private Task Produce<TMessage>(
+    private async Task Produce<TMessage>(
         IEnumerable<TMessage> messages,
         ITransport transport,
         CancellationToken cancellationToken
     )
         where TMessage : ITracedMessage, IFilteredMessage
-        => _producer.Produce(messages.Select(message => Pair(message, transport)).ToList(), cancellationToken);
+        => await _producer.Produce(
+            messages.Select(message => Pair(message, transport)).ToList(),
+            cancellationToken);
 
     private string Topic<TMessage>(TMessage message)
     {
