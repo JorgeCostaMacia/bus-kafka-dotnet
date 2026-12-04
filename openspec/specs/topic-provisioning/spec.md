@@ -7,13 +7,19 @@ Create the Kafka topics of a set of contracts from one place, a console program 
 ## Requirements
 
 ### Requirement: Topic declaration
-The `JorgeCostaMacia.Bus.Kafka.Admin` package SHALL let a program declare each topic with `TopicConfigurator.AddCommand<TCommand>(topic, partitions)` or `TopicConfigurator.AddEvent<TEvent>(topic, partitions)`, where the type is a Kafka `Command` or `Event` of `JorgeCostaMacia.Bus.Kafka`, as in the producer map, and `partitions` defaults to `-1` (the broker's default count).
+The `JorgeCostaMacia.Bus.Kafka.Admin` package SHALL let a program declare each topic with `TopicConfigurator.AddCommand<TCommand>(topic, partitions, park)` or `TopicConfigurator.AddEvent<TEvent>(topic, partitions, park)`, where the type is a Kafka `Command` or `Event` of `JorgeCostaMacia.Bus.Kafka`, as in the producer map. The three arguments are required: `partitions` is `-1` (the broker's default count) or `1` to `100000`, and `park` says whether the `.error` and `.fault` park topics are created too. A declaration with a blank name, a partition count out of range, or a name that is already declared, the park topics included, SHALL fail the run before it connects to the broker.
 
 #### Scenario: A declared topic is provisioned with its partitions
-- GIVEN a program that declares `AddCommand<PlaceOrder>("shop.v1.orders.place.command", 4)`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the topic `shop.v1.orders.place.command` is provisioned with 4 partitions
+- GIVEN a program that declares `AddCommand<PlaceOrder>("shop.v1.orders.place.command", 4, park: false)`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the topic `shop.v1.orders.place.command` is provisioned with 4 partitions
 
 #### Scenario: A topic declared twice
 - GIVEN a program that declares `shop.v1.orders.place.command` twice, WHEN it calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output names `shop.v1.orders.place.command` as declared twice, and no request reaches the broker
+
+#### Scenario: A partition count out of range
+- GIVEN a program that declares `shop.v1.orders.cancel.command` with `-2` partitions, WHEN it calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output is `failed: 'shop.v1.orders.cancel.command' declares -2 partitions; use -1 or 1 to 100000.`, and no request reaches the broker
+
+#### Scenario: A blank name
+- GIVEN a program that declares a topic with a blank name, WHEN it calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output is `failed: A topic to create has a blank name.`, and no request reaches the broker
 
 ### Requirement: Configuration sources
 `AdminContext.ProvisionTopics(args, topics)` SHALL read the `Bus:Admin` section from the same sources and in the same order as a .NET host: `appsettings.json`, `appsettings.{DOTNET_ENVIRONMENT}.json`, the environment variables and the command-line arguments, where a later source overrides an earlier one.
@@ -23,6 +29,9 @@ The `JorgeCostaMacia.Bus.Kafka.Admin` package SHALL let a program declare each t
 
 #### Scenario: A required value is missing
 - GIVEN no source sets `Bus:Admin:SaslPassword`, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output names `Bus:Admin:SaslPassword`, and no request reaches the broker
+
+#### Scenario: A malformed appsettings.json
+- GIVEN an `appsettings.json` that is not valid JSON, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it returns `1` and the output is one line that starts with `failed: the configuration could not be read:`
 
 ### Requirement: Connection defaults
 `Bus:Admin` SHALL require `BootstrapServers`, `SaslUsername` and `SaslPassword`, and SHALL use `SecurityProtocol` `SaslSsl`, `SaslMechanism` `ScramSha512` and `TopicsBatchSize` `25` when they are not set.
@@ -55,13 +64,16 @@ The `JorgeCostaMacia.Bus.Kafka.Admin` package SHALL let a program declare each t
 - GIVEN the broker has `shop.v1.orders.placed.event` with 8 partitions and the program declares it with partitions `-1`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the output has the line `exists shop.v1.orders.placed.event (8 partitions)` with no warning
 
 ### Requirement: Failures
-`AdminContext.ProvisionTopics` SHALL write one line for each topic that it cannot create, SHALL go on with the other topics, and SHALL return `1` when at least one topic failed or the broker could not be reached.
+`AdminContext.ProvisionTopics` SHALL write one line for each topic that it cannot create, SHALL go on with the other topics, and SHALL return `1` when at least one topic failed or the broker could not be reached. Every failure SHALL be a line of the output and exit code `1`, never an unhandled exception, and the client's own log lines SHALL not reach the standard error.
 
 #### Scenario: One topic fails
 - GIVEN 3 declared topics that do not exist, and the broker rejects `shop.v1.orders.cancel.command`, WHEN the program calls `AdminContext.ProvisionTopics`, THEN the other 2 topics are created, the output has a line that starts with `failed shop.v1.orders.cancel.command:` and gives the broker's reason, and it returns `1`
 
 #### Scenario: The broker is unreachable
-- GIVEN `Bus:Admin:BootstrapServers` points to a host where no broker listens, WHEN the program calls `AdminContext.ProvisionTopics`, THEN the output says that the broker could not be reached and it returns `1`
+- GIVEN `Bus:Admin:BootstrapServers` points to a host where no broker listens, WHEN the program calls `AdminContext.ProvisionTopics`, THEN after the 30-second read timeout the output says that the broker could not be reached, with the client's last error as the reason, and it returns `1`
+
+#### Scenario: The broker rejects the credentials
+- GIVEN `Bus:Admin:SaslPassword` is wrong, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it does not wait for the read timeout: the output says that the broker rejected the credentials and it returns `1`
 
 ### Requirement: Summary
 `AdminContext.ProvisionTopics` SHALL end its output with one summary line that counts the created, existing and failed topics.
@@ -69,17 +81,14 @@ The `JorgeCostaMacia.Bus.Kafka.Admin` package SHALL let a program declare each t
 #### Scenario: A mixed run
 - GIVEN 2 declared topics that do not exist and 5 that exist, WHEN the program calls `AdminContext.ProvisionTopics`, THEN the last line of the output is `2 created, 5 existed, 0 failed`
 
-### Requirement: Dry run
-With the argument `--dry-run`, `AdminContext.ProvisionTopics` SHALL read the existing topics and report what it would do, without creating a topic.
+### Requirement: Park topics
+`AdminContext.ProvisionTopics` SHALL create the `.error` and `.fault` park topics of a topic declared with `park` `true`, with the broker's default partition count, so that a service that parks a delivery needs no permission to create topics. It SHALL create no park topic for a topic declared with `park` `false`.
 
-#### Scenario: A dry run with a new topic
-- GIVEN the broker has no topic `shop.v1.orders.place.command` and the program declares it with 4 partitions, WHEN it calls `AdminContext.ProvisionTopics` with `--dry-run`, THEN the broker still has no such topic, the output has the line `would create shop.v1.orders.place.command (4 partitions)`, the last line is `1 would be created, 0 existed, 0 failed`, and it returns `0`
+#### Scenario: A topic declared with park
+- GIVEN the program declares `shop.v1.orders.place.command` with 4 partitions and `park` `true`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the broker has `shop.v1.orders.place.command` with 4 partitions, and `shop.v1.orders.place.command.error` and `shop.v1.orders.place.command.fault` with the broker's default count
 
-### Requirement: Park topics are not created
-`AdminContext.ProvisionTopics` SHALL create only the declared topics, never their `.error` and `.fault` park topics, so that a park topic exists only after a delivery was parked to it.
-
-#### Scenario: A declared topic and its park topics
-- GIVEN the program declares `shop.v1.orders.place.command`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the broker has no topic `shop.v1.orders.place.command.error` and no topic `shop.v1.orders.place.command.fault`
+#### Scenario: A topic declared without park
+- GIVEN the program declares `shop.v1.orders.place.command` with `park` `false`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the broker has no topic `shop.v1.orders.place.command.error` and no topic `shop.v1.orders.place.command.fault`
 
 ### Requirement: Services do not create topics
 The `JorgeCostaMacia.Bus.Kafka` transport SHALL not create topics: `AddBusContext` SHALL have no `admin` parameter, and a service SHALL start without a `Bus:Admin` section.

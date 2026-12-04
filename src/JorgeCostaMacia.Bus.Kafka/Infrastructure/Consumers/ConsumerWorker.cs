@@ -26,12 +26,14 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 /// handed to the fault handler. The concrete consumers plug in only what differs — building their
 /// context, invoking their handler, resolving their error and fault handlers from the scope, and the
 /// pub/sub-only consumer-side filtering. The consumer subscribes only once it holds a startup slot. On
-/// shutdown the loop is cancelled and the consumer closed gracefully; a failed close is logged and the
-/// consumer still disposed.
+/// shutdown every consumer stops reading at once — the host calls <c>StoppingAsync</c> on all of them
+/// before it stops any one — so their in-flight deliveries finish in parallel; then each loop is awaited
+/// and its consumer closed gracefully, while the producer, which stops last, still takes their produces.
+/// A failed close is logged and the consumer still disposed.
 /// </summary>
 /// <typeparam name="TContext">The context type delivered to the handler.</typeparam>
 /// <typeparam name="THandler">The handler type resolved per delivery.</typeparam>
-internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
+internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleService
     where TContext : IContext
     where THandler : IHandler
 {
@@ -111,6 +113,32 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
 
         return Task.CompletedTask;
     }
+
+    /// <summary>Nothing to do before the start.</summary>
+    /// <param name="cancellationToken">A token to cancel startup.</param>
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Nothing to do after the start.</summary>
+    /// <param name="cancellationToken">A token to cancel startup.</param>
+    public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// Cancels the consumer loop as soon as the application starts to stop. The host calls this on every
+    /// service before it calls <see cref="StopAsync"/> on any one, and it calls <see cref="StopAsync"/> one
+    /// service at a time: without this, the last consumers would keep reading new deliveries while the
+    /// first ones stop, and the shared grace period could run out before their turn.
+    /// </summary>
+    /// <param name="cancellationToken">A token bounding the stop.</param>
+    public Task StoppingAsync(CancellationToken cancellationToken)
+    {
+        _cancellation?.Cancel();
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Nothing to do after the stop.</summary>
+    /// <param name="cancellationToken">A token bounding the stop.</param>
+    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// Cancels the consumer loop, awaits it and closes the consumer gracefully — <c>Close</c> commits

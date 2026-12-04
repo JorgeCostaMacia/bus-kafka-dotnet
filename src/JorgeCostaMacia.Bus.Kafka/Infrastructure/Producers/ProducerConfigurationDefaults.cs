@@ -20,9 +20,10 @@ public static class ProducerConfigurationDefaults
     public const Acks Acks = Acks.All;
 
     /// <summary>
-    /// Whether topics can be auto-created if missing. Default: <c>true</c> — when the broker allows it
-    /// (<c>auto.create.topics.enable</c>), topics are born on first use with the broker's defaults
-    /// (partitions/replication/min-isr) and managed broker-side.
+    /// Whether a produce can auto-create a missing topic. Default: <c>true</c> — the topics are created by
+    /// <c>JorgeCostaMacia.Bus.Kafka.Admin</c> before the services deploy; when the broker allows it
+    /// (<c>auto.create.topics.enable</c>), a topic that nobody created, such as a park topic declared without
+    /// <c>park</c>, is born on first use with the broker's defaults (partitions/replication/min-isr).
     /// </summary>
     public const bool AllowAutoCreateTopics = true;
 

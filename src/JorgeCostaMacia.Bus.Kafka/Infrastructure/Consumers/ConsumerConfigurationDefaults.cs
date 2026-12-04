@@ -35,9 +35,10 @@ public static class ConsumerConfigurationDefaults
     public const int AutoCommitIntervalMs = 5_000;
 
     /// <summary>
-    /// Whether topics can be auto-created on subscribe. Default: <c>true</c> — when the broker allows it
-    /// (<c>auto.create.topics.enable</c>), topics are born on first use with the broker's defaults
-    /// (partitions/replication/min-isr) and managed broker-side.
+    /// Whether a subscribe can auto-create a missing topic. Default: <c>true</c> — the topics are created by
+    /// <c>JorgeCostaMacia.Bus.Kafka.Admin</c> before the services deploy; when the broker allows it
+    /// (<c>auto.create.topics.enable</c>), a topic that nobody created is born on first use with the broker's
+    /// defaults (partitions/replication/min-isr).
     /// </summary>
     public const bool AllowAutoCreateTopics = true;
 

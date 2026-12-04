@@ -118,7 +118,9 @@ public sealed class ConsumerConfigurator
             StartupSignal startupSignal = new StartupSignal();
 
             return new Commands.CommandWorker<TCommand, TCommandHandler>(
-                new Consumer(CreateBuilder(provider, configuration, logger, lifetime, health, startupSignal)),
+                new Consumer(
+                    CreateBuilder(provider, configuration, logger, lifetime, health, startupSignal),
+                    configuration.EnableAutoOffsetStore == true),
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 logger,
                 lifetime,
@@ -193,7 +195,9 @@ public sealed class ConsumerConfigurator
             StartupSignal startupSignal = new StartupSignal();
 
             return new Events.EventWorker<TEvent, TEventSubscriber>(
-                new Consumer(CreateBuilder(provider, configuration, logger, lifetime, health, startupSignal)),
+                new Consumer(
+                    CreateBuilder(provider, configuration, logger, lifetime, health, startupSignal),
+                    configuration.EnableAutoOffsetStore == true),
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 logger,
                 lifetime,

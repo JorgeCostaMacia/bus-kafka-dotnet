@@ -7,14 +7,16 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
 /// One provisioning run: collect the declared topics, bind the connection, read the topics that exist, create
-/// the missing ones in batches, and write one line per topic and a summary. Returns the exit code.
+/// the missing ones in batches, and write one line per topic and a summary. Returns the exit code. Any failure
+/// before the read, in the program's map, the configuration or the client, is one <c>failed:</c> line and exit
+/// code <c>1</c>, never an unhandled exception.
 /// </summary>
 internal sealed class TopicProvisioner
 {
     private readonly Func<AdminClientConfig, ITopicRepository> _connect;
     private readonly TextWriter _output;
 
-    /// <summary>Builds the worker.</summary>
+    /// <summary>Creates the provisioner.</summary>
     /// <param name="connect">Builds the admin calls over the admin connection.</param>
     /// <param name="output">Where the lines go.</param>
     public TopicProvisioner(
@@ -28,15 +30,11 @@ internal sealed class TopicProvisioner
 
     /// <summary>Runs the provisioning.</summary>
     /// <param name="configuration">The configuration that holds the <c>Bus:Admin</c> section.</param>
-    /// <param name="dryRun">Whether to report what the run would do, without creating a topic.</param>
     /// <param name="topics">The program's map of the topics to create.</param>
-    /// <param name="cancellationToken">A token to cancel the run.</param>
     /// <returns><c>0</c> when every topic was created or existed; <c>1</c> on any error.</returns>
     public async Task<int> Provision(
         IConfiguration configuration,
-        bool dryRun,
-        Action<TopicConfigurator> topics,
-        CancellationToken cancellationToken
+        Action<TopicConfigurator> topics
     )
     {
         TopicConfigurator configurator = new TopicConfigurator();
@@ -47,7 +45,7 @@ internal sealed class TopicProvisioner
             topics(configurator);
             adminConfiguration = AdminConfiguration.Bind(configuration);
         }
-        catch (InvalidOperationException exception)
+        catch (Exception exception)
         {
             await _output.WriteLineAsync($"failed: {exception.Message}");
 
@@ -58,36 +56,48 @@ internal sealed class TopicProvisioner
 
         if (configurator.Topics.Count > 0)
         {
-            using ITopicRepository repository = _connect(adminConfiguration.AdminClientConfig);
-
-            IReadOnlyDictionary<string, int> existing;
+            ITopicRepository repository;
 
             try
             {
-                existing = (await repository.Topics(cancellationToken))
-                    .ToDictionary(topic => topic.Name, topic => topic.Partitions);
+                repository = _connect(adminConfiguration.AdminClientConfig);
             }
-            catch (KafkaException exception)
+            catch (Exception exception)
             {
-                await _output.WriteLineAsync($"failed: the broker could not be reached: {exception.Error.Reason}");
+                await _output.WriteLineAsync($"failed: the admin client could not be built: {exception.Message}");
 
                 return 1;
             }
 
-            List<Topic> missing = await ReportExisting(configurator.Topics, existing, counts);
+            using (repository)
+            {
+                IReadOnlyDictionary<string, int> existing;
 
-            if (dryRun)
-            {
-                await ReportWouldCreate(missing, counts);
-            }
-            else
-            {
-                await Create(repository, missing, adminConfiguration.ResolvedTopicsBatchSize, counts, cancellationToken);
+                try
+                {
+                    existing = (await repository.Topics())
+                        .ToDictionary(topic => topic.Name, topic => topic.Partitions);
+                }
+                catch (KafkaException exception) when (exception.Error.Code == ErrorCode.Local_Authentication)
+                {
+                    await _output.WriteLineAsync($"failed: the broker rejected the credentials: {exception.Error.Reason}");
+
+                    return 1;
+                }
+                catch (KafkaException exception)
+                {
+                    await _output.WriteLineAsync($"failed: the broker could not be reached: {exception.Error.Reason}");
+
+                    return 1;
+                }
+
+                List<Topic> missing = await ReportExisting(configurator.Topics, existing, counts);
+
+                await Create(repository, missing, adminConfiguration.ResolvedTopicsBatchSize, counts);
             }
         }
 
-        string created = dryRun ? $"{counts.Created} would be created" : $"{counts.Created} created";
-        await _output.WriteLineAsync($"{created}, {counts.Existed} existed, {counts.Failed} failed");
+        await _output.WriteLineAsync($"{counts.Created} created, {counts.Existed} existed, {counts.Failed} failed");
 
         return counts.Failed == 0 ? 0 : 1;
     }
@@ -124,27 +134,12 @@ internal sealed class TopicProvisioner
         return missing;
     }
 
-    /// <summary>Writes the line of each topic that a real run would create.</summary>
-    private async Task ReportWouldCreate(
-        List<Topic> missing,
-        Counts counts
-    )
-    {
-        foreach (Topic topic in missing)
-        {
-            counts.Created++;
-
-            await _output.WriteLineAsync($"would create {topic.Name} ({Describe(topic.Partitions)})");
-        }
-    }
-
     /// <summary>Creates the missing topics in batches and writes a line for each.</summary>
     private async Task Create(
         ITopicRepository repository,
         List<Topic> missing,
         int batchSize,
-        Counts counts,
-        CancellationToken cancellationToken
+        Counts counts
     )
     {
         foreach (Topic[] batch in missing.Chunk(batchSize))
@@ -153,7 +148,7 @@ internal sealed class TopicProvisioner
 
             try
             {
-                reports = await repository.Create(batch, cancellationToken);
+                reports = await repository.Create(batch);
             }
             catch (KafkaException exception)
             {

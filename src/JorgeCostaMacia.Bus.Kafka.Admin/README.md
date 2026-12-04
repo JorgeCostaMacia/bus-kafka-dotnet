@@ -34,6 +34,7 @@ tools/Shop.Contracts.Kafka.Admin/
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -50,7 +51,12 @@ tools/Shop.Contracts.Kafka.Admin/
 </Project>
 ```
 
-Each context declares its topics with the routes of its contracts and the partitions of each topic. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike; `partitions` `-1`, the default, takes the broker's default count, and the replication factor is always the broker's. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
+Each context declares its topics with the routes of its contracts. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike, and each declaration states two things:
+
+- **`partitions`**: `-1` takes the broker's default count, or `1` to `100000`. The replication factor is always the broker's.
+- **`park`**: `true` also creates the `{topic}.error` and `{topic}.fault` park topics, with the broker's default count. Set it for each topic that a service consumes, so that a service can park a failed delivery without the permission to create topics.
+
+A wrong declaration (a blank name, a count out of range, a name declared twice, the park topics included) fails the run before it connects to the broker. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
 
 ```csharp
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
@@ -63,8 +69,8 @@ public static class OrdersContext
     private const int CommandPartitions = 4;
 
     public static TopicConfigurator MapOrdersContext(this TopicConfigurator topics) => topics
-        .AddEvent<OrderPlaced>(OrdersBusPresentationContext.OrderPlacedEventRoute, EventPartitions)
-        .AddCommand<PlaceOrder>(OrdersBusPresentationContext.PlaceOrderCommandRoute, CommandPartitions);
+        .AddEvent<OrderPlaced>(OrdersBusPresentationContext.OrderPlacedEventRoute, EventPartitions, park: true)
+        .AddCommand<PlaceOrder>(OrdersBusPresentationContext.PlaceOrderCommandRoute, CommandPartitions, park: true);
 }
 ```
 
@@ -88,10 +94,9 @@ failed shop.v1.payments.refund.command: <the broker's reason>
 ```
 
 - **`0`**: every declared topic was created or existed.
-- **`1`**: a configuration error, a topic declared twice, a broker that could not be reached, or a topic that the broker rejected. A rejected topic does not stop the run: the other topics are still created.
+- **`1`**: a configuration or declaration error, rejected credentials, a broker that could not be reached, or a topic that the broker rejected. A rejected topic does not stop the run: the other topics are still created.
 - **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka only adds partitions, and adding them moves keys to other partitions, so that stays a person's decision.
-- **`--dry-run`** reads the existing topics and writes `would create …` for the missing ones, without creating any.
-- **The `.error` and `.fault` park topics are never created.** The services' producers create them on the first park, when the broker allows it, so their presence means a failure.
+- **Every other failure is one `failed: …` line**, never a stack trace or the client's own log lines. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error as the reason.
 
 ### Configuration
 
@@ -108,7 +113,7 @@ The `Bus:Admin` section is read as a .NET host reads its configuration, each sou
 }
 ```
 
-Keep the password out of the file: the pipeline passes it as the environment variable `Bus__Admin__SaslPassword`. The admin user needs the permission to describe the topics (the run reads the existing ones) and to create them; the services' users need neither.
+Keep the password out of the file: the pipeline passes it as the environment variable `Bus__Admin__SaslPassword`. The admin user needs the permission to describe the topics (the run reads the existing ones) and to create them. The services' users need neither when every topic that they consume is declared with `park`: else a service creates the park topic on its first park, and needs the permission to create it.
 
 ### Run it from the CI/CD
 
@@ -116,12 +121,20 @@ Run it in the contracts' pipeline, before the services deploy, on a runner that 
 
 ```yaml
 - name: Provision the Kafka topics
+  timeout-minutes: 5
   env:
     DOTNET_ENVIRONMENT: Production
     Bus__Admin__SaslPassword: ${{ secrets.KAFKA_ADMIN_PASSWORD }}
-  run: |
-    dotnet run --project tools/Shop.Contracts.Kafka.Admin -c Release -- --dry-run
-    dotnet run --project tools/Shop.Contracts.Kafka.Admin -c Release
+  run: dotnet run --project tools/Shop.Contracts.Kafka.Admin -c Release --no-launch-profile
+```
+
+`--no-launch-profile` keeps a local `launchSettings.json` out of the run, so its environment does not override the pipeline's.
+
+The client connects to the bootstrap address first, then to **each broker by the name that the broker advertises** (`advertised.listeners`). Every one of those names must resolve on the runner, not only the bootstrap one, or the run ends with a timeout. When they are private names with no DNS entry, map them before the run, for example from a repository variable `HOSTS` with lines in the `/etc/hosts` format (`10.0.0.11 kafka-1.example.internal`):
+
+```yaml
+- name: Map the hosts
+  run: echo "${{ vars.HOSTS }}" | sudo tee -a /etc/hosts
 ```
 
 ## Requirements

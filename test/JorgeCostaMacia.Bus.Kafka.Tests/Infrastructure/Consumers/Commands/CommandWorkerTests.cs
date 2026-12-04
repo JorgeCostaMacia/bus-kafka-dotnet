@@ -278,11 +278,11 @@ public sealed class CommandWorkerTests
     }
 
     [Fact]
-    public async Task StartAsync_ShutdownDuringTheErrorLane_LeavesItUnackedWithoutAFaultPark()
+    public async Task StartAsync_ShutdownDuringTheErrorLane_FinishesTheRequeueAndAcksIt()
     {
-        // the app shuts down while the error lane requeues a failed delivery: the canceled requeue is not a
-        // failure, so nothing is handed to the fault lane — a canceled produce of the real client is still
-        // delivered, and a fault park after it would be a false one. The restart redelivers it.
+        // the app shuts down while the error lane requeues a failed delivery: the requeue is not canceled — a
+        // canceled produce of the real client is still delivered, so leaving the delivery unacked would retry
+        // it twice. The requeue completes, the delivery is acked, and nothing goes to the fault lane.
         _handler.Failure = new InvalidOperationException("boom");
         ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")));
         CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(
@@ -294,8 +294,8 @@ public sealed class CommandWorkerTests
         Task stop = await _producer.Stopping.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await stop.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        Assert.Equal(new string[] { Deliveries.Topic }, _producer.Attempted);
-        Assert.Empty(consumer.Stored);
+        Assert.Equal(Deliveries.Topic, Assert.Single(_producer.Produced).Topic);
+        Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
         Assert.True(consumer.Disposed);
         Assert.False(_lifetime.StopRequested);
     }
@@ -332,6 +332,28 @@ public sealed class CommandWorkerTests
         Assert.Equal("pepe", _handler.Received?.Name);
         Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
         Assert.False(_lifetime.StopRequested);
+    }
+
+    [Fact]
+    public async Task StoppingAsync_BeforeTheStop_EndsTheLoopAtOnce()
+    {
+        // the host calls StoppingAsync on every service before it stops any one: the loop must end there, so
+        // that every consumer stops reading at once and the stops that follow only close the consumers.
+        ConsumerFake consumer = new ConsumerFake();
+        CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(consumer);
+
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await consumer.Drained.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        await worker.StoppingAsync(TestContext.Current.CancellationToken);
+        await consumer.Ended.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(consumer.Closed);
+
+        await worker.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(consumer.Closed);
+        Assert.True(consumer.Disposed);
     }
 
     [Fact]

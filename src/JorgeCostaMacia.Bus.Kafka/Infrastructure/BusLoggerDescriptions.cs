@@ -12,9 +12,10 @@ internal static class BusLoggerDescriptions
     public const string ParkedToErrorTopic = "Parked to the error topic.";
     public const string ParkedToFaultTopic = "Parked to the fault topic.";
     public const string DeliveryNotAcked = "The delivery is not acked.";
+    public const string ProduceFailed = "The produce failed; handed to the fault handler.";
     public const string DeliveryBuried
         = "The delivery is not parked and not acked; the next commit on its partition buries it — restart before that for a redelivery, or re-inject from the topic.";
-    public const string ScheduleFailed = "The scheduling failed; the delivery is not acked.";
+    public const string ScheduleFailed = "The scheduling failed; handed to the fault handler.";
     public const string RetrySchedulerMissing
         = "No retry scheduler is registered; parked to the error topic as terminal.";
     public const string HandedToFaultHandler = "The envelope is unreadable; handed to the fault handler.";

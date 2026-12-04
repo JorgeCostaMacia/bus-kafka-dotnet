@@ -1,6 +1,6 @@
 # bus-kafka-dotnet — working in this repo
 
-The Kafka transport of the `JorgeCostaMacia.Bus` contracts — the concrete command/event bus over Confluent.Kafka, its Quartz-backed delayed retry and its health check — shipped on NuGet under `JorgeCostaMacia.Bus.Kafka.*`. The contracts live in [bus-dotnet](https://github.com/JorgeCostaMacia/bus-dotnet) and the other transport in [bus-rabbitmq-dotnet](https://github.com/JorgeCostaMacia/bus-rabbitmq-dotnet); each releases on its own, so a patch here republishes neither.
+The Kafka transport of the `JorgeCostaMacia.Bus` contracts — the concrete command/event bus over Confluent.Kafka, its Quartz-backed delayed retry, its health check and its topic provisioning — shipped on NuGet under `JorgeCostaMacia.Bus.Kafka.*`. The contracts live in [bus-dotnet](https://github.com/JorgeCostaMacia/bus-dotnet) and the other transport in [bus-rabbitmq-dotnet](https://github.com/JorgeCostaMacia/bus-rabbitmq-dotnet); each releases on its own, so a patch here republishes neither.
 
 ## Features start with a plan
 
@@ -9,7 +9,7 @@ Every `feat` and every breaking change starts with an OpenSpec change (`/create-
 ## Layout
 
 - `src/<Package>/` — one package per folder: `JorgeCostaMacia.Bus.Kafka` (the transport), `.Kafka.Retry.Quartz`, `.Kafka.HealthChecks` and `.Kafka.Admin` (its satellites; the transport never references them). `test/<Package>.Tests/` — its tests, plus `<Package>.IntegrationTests/` where a suite needs the real broker or store. `assets/` — icons + social preview.
-- **Internal visibility**: each project grants `InternalsVisibleTo` to its matching `.Tests`; the transport additionally grants it to its own satellites (and their `.Tests`) — deliberate, since the satellites extend the transport's internal seam and version in lockstep with it, in this repo.
+- **Internal visibility**: each project grants `InternalsVisibleTo` to its matching `.Tests`; the transport additionally grants it to the `.Retry.Quartz` and `.HealthChecks` satellites (and their `.Tests`) — deliberate, since those satellites extend the transport's internal seam and version in lockstep with it, in this repo.
 - **3-tier `Directory.Build.props`**: **root** (repo identity + the single lockstep `VersionPrefix`; TFMs `net10.0;net11.0`; ImplicitUsings, Nullable, AnalysisLevel, EnforceCodeStyleInBuild, TreatWarningsAsErrors, the NuGet audit; `IsPackable` false by default) → **`src/`** (`IsPackable` true, package-output: icon / readme / license, SourceLink, symbols, `GenerateDocumentationFile`, pack of LICENSE/COPYRIGHT/icon/README) → **`test/`** (test settings). Each `src` csproj declares **only** `Description` / `PackageTags`, its `InternalsVisibleTo` and its references; everything else is inherited.
 
 ## Architecture — a concrete transport over agnostic contracts (locked)
@@ -69,7 +69,7 @@ Skills that apply to this repo — let them trigger, or invoke explicitly. The f
 
 A skill listed here but missing on this machine is one command away: `claude plugin marketplace add JorgeCostaMacia/code-harness` (or `JorgeCostaMacia/agent-harness`, `dotnet/skills`) once, then `claude plugin install <plugin>@<marketplace>` (for example `bus@jorgecostamacia-code-skills`, `git@jorgecostamacia-agent-skills`).
 
-- **`bus-dotnet`** (with **`messaging`**) — how services use this transport: the `Command`/`Event` records and their two constructors, thin handlers and subscribers, `Send`/`Publish` with the incoming transport, the retry ladder with `ValidationException` excluded, retries parked in Quartz and run by a separate jobs worker, the route and handler naming, the producer/admin/consumer maps. A change here is a change in what that skill describes: keep the two in step.
+- **`bus-dotnet`** (with **`messaging`**) — how services use this transport: the `Command`/`Event` records and their two constructors, thin handlers and subscribers, `Send`/`Publish` with the incoming transport, the retry ladder with `ValidationException` excluded, retries parked in Quartz and run by a separate jobs worker, the route and handler naming, the producer and consumer maps, and the topic map of the Admin provisioning. A change here is a change in what that skill describes: keep the two in step.
 - **`bus-kafka-dotnet`** — the decisions on top of this transport: the topic is the route with the contracts' major, partitions per service, no message key on purpose, the consumer group named after the handler, parked messages in `.error`.
 - **`logging-dotnet`** (with **`logging`**) — the logging style the transport's logger follows: fixed messages, every variable value through the log context, correlation in every scope.
 - **`code-style-dotnet`** — how the C# is written: explicit types, the 120-column width with declarations and constructions vertical, comments wrapped too, the gates.

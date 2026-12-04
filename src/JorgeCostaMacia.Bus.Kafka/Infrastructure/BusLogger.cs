@@ -205,7 +205,8 @@ internal static class BusLogger
     /// <summary>Decodes every envelope header into the context — Guids and counters typed, the rest as text, a
     /// duplicated key keeping its last value. A message with no headers (never set) contributes nothing, and a
     /// null-valued header contributes its key with a null value, rather than throwing — logging must never fault, least
-    /// of all in a catch about to rethrow.</summary>
+    /// of all in a catch about to rethrow. A header with a blank key is skipped: it cannot name a log property, and
+    /// the message itself keeps it.</summary>
     /// <param name="context">The enricher list to fill.</param>
     /// <param name="headers">The delivery's headers, or <see langword="null"/> when the message carries none.</param>
     private static void Decode(
@@ -222,6 +223,12 @@ internal static class BusLogger
 
         foreach (IHeader header in headers)
         {
+            // a log property needs a name: a blank key would make the enricher throw and fault the delivery.
+            if (string.IsNullOrWhiteSpace(header.Key))
+            {
+                continue;
+            }
+
             byte[]? value = header.GetValueBytes();
 
             decoded[header.Key] = value is not null

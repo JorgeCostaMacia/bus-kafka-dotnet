@@ -16,6 +16,8 @@ internal sealed class ConsumerFake : IConsumer
     private readonly Queue<ConsumeResult<Ignore, byte[]>> _pending;
     private readonly TaskCompletionSource _drained = new TaskCompletionSource(
         TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _ended = new TaskCompletionSource(
+        TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ManualResetEventSlim _park = new ManualResetEventSlim(false);
 
     /// <summary>Creates the fake over the deliveries the loop will consume, in order.</summary>
@@ -39,6 +41,9 @@ internal sealed class ConsumerFake : IConsumer
 
     /// <summary>Completes once every fed delivery has been consumed and fully processed.</summary>
     public Task Drained => _drained.Task;
+
+    /// <summary>Completes once the drained consume returns because the loop's token was canceled.</summary>
+    public Task Ended => _ended.Task;
 
     /// <summary>When set, thrown ONCE by the next consume after the queue drains — the broker-failure seam.</summary>
     public ConsumeException? ConsumeFailure { get; set; }
@@ -106,7 +111,14 @@ internal sealed class ConsumerFake : IConsumer
         }
         else
         {
-            _park.Wait(cancellationToken);
+            try
+            {
+                _park.Wait(cancellationToken);
+            }
+            finally
+            {
+                _ended.TrySetResult();
+            }
         }
 
         throw new OperationCanceledException(cancellationToken);

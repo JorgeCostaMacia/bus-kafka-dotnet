@@ -5,7 +5,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 /// <c>Bus:Admin</c> section does not set. The security settings fall back to the producer defaults, where the
 /// connection defaults live.
 /// </summary>
-public static class AdminConfigurationDefaults
+internal static class AdminConfigurationDefaults
 {
     /// <summary>
     /// How many topics are created per request. Default: <c>25</c>. The declared topics are created in batches
