@@ -6,7 +6,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
 /// The package's wiring: it reads the arguments and the configuration as a .NET host does, and runs the
-/// <see cref="TopicProvisioner"/> over a Confluent.Kafka <see cref="TopicAdmin"/>, writing to the standard output.
+/// <see cref="TopicProvisioner"/> over a Confluent.Kafka <see cref="TopicRepository"/>, writing to the standard output.
 /// </summary>
 internal static class AdminInfrastructureContext
 {
@@ -25,7 +25,7 @@ internal static class AdminInfrastructureContext
     {
         (bool dryRun, string[] configurationArguments) = ReadArguments(args);
         IConfiguration configuration = BuildConfiguration(configurationArguments, AppContext.BaseDirectory);
-        TopicProvisioner provisioner = new TopicProvisioner(adminClientConfig => new TopicAdmin(adminClientConfig), Console.Out);
+        TopicProvisioner provisioner = new TopicProvisioner(adminClientConfig => new TopicRepository(adminClientConfig), Console.Out);
 
         return provisioner.Provision(configuration, dryRun, topics, cancellationToken);
     }

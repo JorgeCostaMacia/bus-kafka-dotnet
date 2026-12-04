@@ -11,14 +11,14 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 /// </summary>
 internal sealed class TopicProvisioner
 {
-    private readonly Func<AdminClientConfig, ITopicAdmin> _connect;
+    private readonly Func<AdminClientConfig, ITopicRepository> _connect;
     private readonly TextWriter _output;
 
     /// <summary>Builds the worker.</summary>
     /// <param name="connect">Builds the admin calls over the admin connection.</param>
     /// <param name="output">Where the lines go.</param>
     public TopicProvisioner(
-        Func<AdminClientConfig, ITopicAdmin> connect,
+        Func<AdminClientConfig, ITopicRepository> connect,
         TextWriter output
     )
     {
@@ -58,13 +58,14 @@ internal sealed class TopicProvisioner
 
         if (configurator.Topics.Count > 0)
         {
-            using ITopicAdmin adminClient = _connect(adminConfiguration.AdminClientConfig);
+            using ITopicRepository repository = _connect(adminConfiguration.AdminClientConfig);
 
             IReadOnlyDictionary<string, int> existing;
 
             try
             {
-                existing = await adminClient.Topics(cancellationToken);
+                existing = (await repository.Topics(cancellationToken))
+                    .ToDictionary(topic => topic.Name, topic => topic.Partitions);
             }
             catch (KafkaException exception)
             {
@@ -73,7 +74,7 @@ internal sealed class TopicProvisioner
                 return 1;
             }
 
-            List<AdminTopic> missing = await ReportExisting(configurator.Topics, existing, counts);
+            List<Topic> missing = await ReportExisting(configurator.Topics, existing, counts);
 
             if (dryRun)
             {
@@ -81,7 +82,7 @@ internal sealed class TopicProvisioner
             }
             else
             {
-                await Create(adminClient, missing, adminConfiguration.ResolvedTopicsBatchSize, counts, cancellationToken);
+                await Create(repository, missing, adminConfiguration.ResolvedTopicsBatchSize, counts, cancellationToken);
             }
         }
 
@@ -92,15 +93,15 @@ internal sealed class TopicProvisioner
     }
 
     /// <summary>Writes a line for each declared topic that exists, and returns the ones that do not.</summary>
-    private async Task<List<AdminTopic>> ReportExisting(
-        IReadOnlyList<AdminTopic> declared,
+    private async Task<List<Topic>> ReportExisting(
+        IReadOnlyList<Topic> declared,
         IReadOnlyDictionary<string, int> existing,
         Counts counts
     )
     {
-        List<AdminTopic> missing = new List<AdminTopic>();
+        List<Topic> missing = new List<Topic>();
 
-        foreach (AdminTopic topic in declared)
+        foreach (Topic topic in declared)
         {
             if (!existing.TryGetValue(topic.Name, out int partitions))
             {
@@ -125,11 +126,11 @@ internal sealed class TopicProvisioner
 
     /// <summary>Writes the line of each topic that a real run would create.</summary>
     private async Task ReportWouldCreate(
-        List<AdminTopic> missing,
+        List<Topic> missing,
         Counts counts
     )
     {
-        foreach (AdminTopic topic in missing)
+        foreach (Topic topic in missing)
         {
             counts.Created++;
 
@@ -139,30 +140,20 @@ internal sealed class TopicProvisioner
 
     /// <summary>Creates the missing topics in batches and writes a line for each.</summary>
     private async Task Create(
-        ITopicAdmin adminClient,
-        List<AdminTopic> missing,
+        ITopicRepository repository,
+        List<Topic> missing,
         int batchSize,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        foreach (AdminTopic[] batch in missing.Chunk(batchSize))
+        foreach (Topic[] batch in missing.Chunk(batchSize))
         {
-            List<TopicSpecification> specifications = batch
-                .Select(topic => new TopicSpecification()
-                {
-                    Name = topic.Name,
-                    NumPartitions = topic.Partitions,
-                    // the replication factor is always the broker's default.
-                    ReplicationFactor = -1
-                })
-                .ToList();
-
             IReadOnlyList<CreateTopicReport> reports;
 
             try
             {
-                reports = await adminClient.Create(specifications, cancellationToken);
+                reports = await repository.Create(batch, cancellationToken);
             }
             catch (KafkaException exception)
             {
@@ -171,7 +162,7 @@ internal sealed class TopicProvisioner
                     .ToList();
             }
 
-            foreach (AdminTopic topic in batch)
+            foreach (Topic topic in batch)
             {
                 Error error = reports.FirstOrDefault(report => report.Topic == topic.Name)?.Error
                     ?? new Error(ErrorCode.NoError);
@@ -183,7 +174,7 @@ internal sealed class TopicProvisioner
 
     /// <summary>Writes the line of one topic of a create request.</summary>
     private async Task ReportCreated(
-        AdminTopic topic,
+        Topic topic,
         Error error,
         Counts counts
     )

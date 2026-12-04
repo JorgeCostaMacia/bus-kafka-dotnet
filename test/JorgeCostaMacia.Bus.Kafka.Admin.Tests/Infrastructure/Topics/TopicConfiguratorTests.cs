@@ -14,7 +14,7 @@ public sealed class TopicConfiguratorTests
 
         configurator.AddCommand<TestCommand>("orders", 5);
 
-        Assert.Equal(new AdminTopic("orders", 5), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders", 5), Assert.Single(configurator.Topics));
     }
 
     [Fact]
@@ -24,7 +24,7 @@ public sealed class TopicConfiguratorTests
 
         configurator.AddEvent<TestEvent>("orders.created", 3);
 
-        Assert.Equal(new AdminTopic("orders.created", 3), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders.created", 3), Assert.Single(configurator.Topics));
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public sealed class TopicConfiguratorTests
 
         configurator.AddCommand<TestCommand>("orders");
 
-        Assert.Equal(new AdminTopic("orders", -1), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders", -1), Assert.Single(configurator.Topics));
     }
 
     [Fact]

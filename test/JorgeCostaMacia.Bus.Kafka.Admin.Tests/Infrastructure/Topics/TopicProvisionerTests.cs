@@ -58,7 +58,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_AnExistingTopicWithTheDeclaredCount_WritesTheExistsLine()
     {
-        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Place] = 4 });
+        TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Place] = 4 });
 
         Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
 
@@ -70,7 +70,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_AnExistingTopicWithAnotherCount_WarnsAndDoesNotCreate()
     {
-        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Place] = 8 });
+        TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Place] = 8 });
 
         Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
 
@@ -83,7 +83,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_AnExistingTopicDeclaredWithMinusOne_DoesNotWarn()
     {
-        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Placed] = 8 });
+        TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Placed] = 8 });
 
         Run run = await Provision(topics => topics.AddEvent<TestEvent>(Placed), broker);
 
@@ -93,7 +93,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_SixtyMissingTopics_CreatesThemIn25_25_10()
     {
-        TopicAdminFake broker = new TopicAdminFake();
+        TopicRepositoryFake broker = new TopicRepositoryFake();
 
         Run run = await Provision(
             topics =>
@@ -113,7 +113,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_ABatchSizeBelowOne_CreatesOneTopicPerRequest()
     {
-        TopicAdminFake broker = new TopicAdminFake();
+        TopicRepositoryFake broker = new TopicRepositoryFake();
 
         await Provision(
             topics => topics
@@ -128,7 +128,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_OneTopicFails_CreatesTheOthersAndReturns1()
     {
-        TopicAdminFake broker = new TopicAdminFake(
+        TopicRepositoryFake broker = new TopicRepositoryFake(
             rejected: new Dictionary<string, string>() { [Cancel] = "Topic name is not allowed" });
 
         Run run = await Provision(
@@ -149,7 +149,7 @@ public sealed class TopicProvisionerTests
     {
         Run run = await Provision(
             topics => topics.AddCommand<TestCommand>(Place, 4),
-            new TopicAdminFake(unreachable: true));
+            new TopicRepositoryFake(unreachable: true));
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains("the broker could not be reached", run.Output);
@@ -160,7 +160,7 @@ public sealed class TopicProvisionerTests
     {
         Dictionary<string, int> existing = Enumerable.Range(0, 5)
             .ToDictionary(index => $"shop.v1.existing-{index}.event", _ => 4);
-        TopicAdminFake broker = new TopicAdminFake(topics: existing);
+        TopicRepositoryFake broker = new TopicRepositoryFake(topics: existing);
 
         Run run = await Provision(
             topics =>
@@ -180,7 +180,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_DryRun_CreatesNothingAndWritesWouldCreate()
     {
-        TopicAdminFake broker = new TopicAdminFake();
+        TopicRepositoryFake broker = new TopicRepositoryFake();
 
         Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker, dryRun: true);
 
@@ -209,12 +209,12 @@ public sealed class TopicProvisionerTests
 
     private static async Task<Run> Provision(
         Action<TopicConfigurator> topics,
-        TopicAdminFake? broker = null,
+        TopicRepositoryFake? broker = null,
         Dictionary<string, string?>? configuration = null,
         bool dryRun = false
     )
     {
-        TopicAdminFake fake = broker ?? new TopicAdminFake();
+        TopicRepositoryFake fake = broker ?? new TopicRepositoryFake();
         bool connected = false;
         StringWriter output = new StringWriter();
 
@@ -237,7 +237,7 @@ public sealed class TopicProvisionerTests
     }
 
     /// <summary>What one provisioning run returned and wrote.</summary>
-    private sealed record Run(int ExitCode, string Output, TopicAdminFake Broker, bool Connected)
+    private sealed record Run(int ExitCode, string Output, TopicRepositoryFake Broker, bool Connected)
     {
         public string[] Lines => Output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }

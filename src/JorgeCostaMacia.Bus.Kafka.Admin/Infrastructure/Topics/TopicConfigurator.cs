@@ -11,7 +11,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 /// </summary>
 public sealed class TopicConfigurator
 {
-    private readonly List<AdminTopic> _topics = new List<AdminTopic>();
+    private readonly List<Topic> _topics = new List<Topic>();
 
     /// <summary>Creates an empty configurator; <see cref="AdminContext.ProvisionTopics"/> is the one that creates it.</summary>
     internal TopicConfigurator()
@@ -19,7 +19,7 @@ public sealed class TopicConfigurator
     }
 
     /// <summary>The declared topics, in the order of their declaration.</summary>
-    internal IReadOnlyList<AdminTopic> Topics => _topics;
+    internal IReadOnlyList<Topic> Topics => _topics;
 
     /// <summary>Declares a command's topic to create.</summary>
     /// <typeparam name="TCommand">The command type: it mirrors the producer mapping, so both lists read alike.</typeparam>
@@ -61,7 +61,7 @@ public sealed class TopicConfigurator
             throw new InvalidOperationException($"'{topic}' is declared twice as a topic to create.");
         }
 
-        _topics.Add(new AdminTopic(topic, partitions));
+        _topics.Add(new Topic(topic, partitions));
 
         return this;
     }
