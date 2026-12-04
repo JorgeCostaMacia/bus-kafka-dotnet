@@ -94,12 +94,13 @@ internal sealed class RetryScheduler : IRetryScheduler
     }
 
     private static Guid MessageId(Headers headers)
-        => headers.TryGetLastBytes(TransportHeaders.MessageId, out byte[] id)
+        => headers.TryGetLastBytes(TransportHeaders.MessageId, out byte[] id) && id is { Length: 16 }
             ? new Guid(id)
             : Guid.CreateVersion7();
 
     private static int RetryCount(Headers headers)
         => headers.TryGetLastBytes(TransportHeaders.RetryCount, out byte[] retry)
+            && retry is not null
             && int.TryParse(
                 Encoding.UTF8.GetString(retry),
                 NumberStyles.Integer,

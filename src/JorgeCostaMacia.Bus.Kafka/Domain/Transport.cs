@@ -115,16 +115,17 @@ public sealed record Transport : ITransport
         return clonedHeaders;
     }
 
-    /// <summary>Returns the raw bytes of the last header with the given <paramref name="key"/>.</summary>
+    /// <summary>Returns the raw bytes of the last header with the given <paramref name="key"/> — empty when the
+    /// header is present without a value.</summary>
     /// <param name="key">The header key.</param>
     /// <returns>The header value as bytes.</returns>
     /// <exception cref="KeyNotFoundException">No header with <paramref name="key"/> is present.</exception>
     public byte[] GetHeader(string key)
     {
-        byte[]? header = Headers.LastOrDefault(e => e.Key == key)?.GetValueBytes()
+        IHeader header = Headers.LastOrDefault(e => e.Key == key)
             ?? throw new KeyNotFoundException($"The key '{key}' was not present in the headers collection.");
 
-        return header;
+        return header.GetValueBytes() ?? Array.Empty<byte>();
     }
 
     /// <summary>Reads the header with the given <paramref name="key"/> as a <see cref="Guid"/>.</summary>

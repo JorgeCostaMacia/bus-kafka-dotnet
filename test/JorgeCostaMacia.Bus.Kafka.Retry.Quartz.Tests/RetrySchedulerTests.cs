@@ -289,6 +289,30 @@ public sealed class RetrySchedulerTests
     }
 
     [Fact]
+    public async Task Schedule_AMessageIdHeaderWithoutAValue_FallsBackToAFreshId()
+    {
+        ISchedulerFactory factory = Factory();
+        Headers headers = Headers(retryCount: 0);
+        headers.Add(TransportHeaders.MessageId, null);
+
+        await new RetryScheduler(factory).Schedule(
+            Topic,
+            GroupId,
+            "body"u8.ToArray(),
+            headers,
+            _scheduledAt,
+            TestContext.Current.CancellationToken);
+
+        IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
+        JobKey key = Assert.Single(
+            await scheduler.GetJobKeys(GroupMatcher<JobKey>.GroupEquals(Topic), TestContext.Current.CancellationToken));
+
+        Assert.Matches(
+            @"^orders\.handler:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:0$",
+            key.Name);
+    }
+
+    [Fact]
     public async Task Schedule_TheSameEventForTwoSubscribers_ParksOneJobEach()
     {
         // two consumer groups fail the same delivery at the same step: each one parks its own retry, and

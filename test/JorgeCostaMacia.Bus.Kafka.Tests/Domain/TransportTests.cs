@@ -154,4 +154,15 @@ public sealed class TransportTests
             new KeyValuePair<string, string>(TransportHeaders.MessageId, string.Empty),
             Assert.Single(transport.DecodeHeaders()));
     }
+
+    [Fact]
+    public void GetHeader_AHeaderWithoutAValue_ReturnsEmptyBytes()
+        => Assert.Empty(CreateSut(new Headers { new Header("key", null) }).GetHeader("key"));
+
+    [Fact]
+    public void GetHeaderStringList_AHeaderWithoutAValue_ReturnsAnEmptyList()
+        // the event filter reads such a header as no filter: the subscriber's context must read it the same way.
+        => Assert.Empty(
+            CreateSut(new Headers { new Header(TransportHeaders.AggregateConsumers, null) })
+                .GetHeaderStringList(TransportHeaders.AggregateConsumers));
 }

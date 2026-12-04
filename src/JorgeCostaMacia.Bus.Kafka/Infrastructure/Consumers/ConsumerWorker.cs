@@ -325,6 +325,9 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
                 _logger.LogCritical(exception, "SubscribeFailed");
             }
 
+            // a failure, not a clean stop: the process exits with a failure code, so a supervisor that
+            // restarts on failure restarts it.
+            Environment.ExitCode = 1;
             _lifetime.StopApplication();
 
             return;
@@ -368,6 +371,7 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
                     _logger.LogCritical(exception, "ConsumeFailed");
                 }
 
+                Environment.ExitCode = 1;
                 _lifetime.StopApplication();
 
                 return;
