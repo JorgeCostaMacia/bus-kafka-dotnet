@@ -2,6 +2,42 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [7.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v6.0.0...v7.0.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* `AddBusContext` has no `admin` parameter, and the bus creates no topics at startup. The topic map moved from `AdminConfigurator` in `JorgeCostaMacia.Bus.Kafka.Infrastructure.Admin` to `TopicConfigurator` in the new `JorgeCostaMacia.Bus.Kafka.Admin` package (namespace `JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics`), where `AddCommand` and `AddEvent` take the required `partitions` and `park` (`park: true` also creates the `.error` and `.fault` topics). Declare the topics in a console project of the contracts repository and run `AdminContext.ProvisionTopics` from its CI/CD before the services deploy; then remove the `admin` lambda and the `Bus:Admin` section from the services. The `TopicsEnsured` log message is gone.
+* log the client error as KafkaError, like the other messages
+
+### Added
+
+* create the topics from the contracts' CI/CD with a new JorgeCostaMacia.Bus.Kafka.Admin package ([944ed64](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/944ed642fd8ec580d0a37a10d6a0d583b77eeb61))
+
+
+### Changed
+
+* halve the consumer queue defaults to 500 messages and 1 MB ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+
+
+### Fixed
+
+* assign the consumer loop before it starts, so a stop during its first delivery cancels it ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* dispose the consumer when its close fails ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* exit with a failure code when a fatal error stops the application ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* fault the returned task, not throw, when a message cannot be produced ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* finish the requeue or park of a failed delivery at shutdown and ack it, not park it to .fault or produce it twice ([f5d9447](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/f5d94479412de9279082144cd2c70fd4c85b2c6f))
+* key each scheduled retry by its consumer group, so the subscribers of one event do not overwrite each other ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* log the client error as KafkaError, like the other messages ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* name the fault handler in the ProduceFailed and ScheduleFailed log descriptions ([f5d9447](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/f5d94479412de9279082144cd2c70fd4c85b2c6f))
+* probe the cluster while the health check is down, so it recovers without traffic ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* read a header without a value as empty text in every lane ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* run one execution of a retry job at a time, and finish its produce at shutdown ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+* skip a header with a blank key in the logs, so it does not stop the consume loop ([f5d9447](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/f5d94479412de9279082144cd2c70fd4c85b2c6f))
+* skip the bus's offset store when EnableAutoOffsetStore is true, so it logs no false StoreFailed ([f5d9447](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/f5d94479412de9279082144cd2c70fd4c85b2c6f))
+* stop every consumer at once at shutdown, before the producer stops ([f5d9447](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/f5d94479412de9279082144cd2c70fd4c85b2c6f))
+* subscribe each consumer only once it holds its startup slot ([fc470b8](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/fc470b8da234f57f0877e17dedbd138b9cf8e16c))
+
 ## [6.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v5.2.1...v6.0.0) (2026-12-04)
 
 
