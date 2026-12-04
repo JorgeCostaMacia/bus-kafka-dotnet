@@ -111,7 +111,7 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
         }
         catch (ProduceException<Null, byte[]> produce)
         {
-            using (BusLogger.DescriptionContext(BusLoggerDescriptions.DeliveryNotAcked))
+            using (BusLogger.DescriptionContext(BusLoggerDescriptions.ProduceFailed))
             {
                 _logger.LogError(produce, "ProducerFailed");
             }
@@ -143,10 +143,12 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
         CancellationToken cancellationToken
     )
     {
+        // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
+        // and leave the delivery unacked as well — that would redeliver a message that is already out.
         await _producer.Produce(
             _topic,
             new Message<Null, byte[]> { Value = Body(context), Headers = RetryHeaders(context) },
-            cancellationToken);
+            CancellationToken.None);
 
         BusLogger.LogRetry(_logger, context.Error, context.RetryCount + 1);
 
@@ -219,6 +221,8 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
             context,
             _groupId);
 
+        // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
+        // and leave the delivery unacked as well — that would redeliver a message that is already out.
         await _producer.Produce(
             _topic + ErrorTopicSuffix,
             new Message<Null, byte[]>
@@ -226,7 +230,7 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
                 Value = JsonSerializer.SerializeToUtf8Bytes(error, BusSerializer.Options),
                 Headers = ErrorHeaders(context)
             },
-            cancellationToken);
+            CancellationToken.None);
     }
 
     /// <summary>The retry's body — the typed command re-serialized.</summary>

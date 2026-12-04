@@ -132,6 +132,23 @@ public sealed class BusLoggerTests
         Assert.Null(CapturingSink.Scalar(captured, "jcm-empty"));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void ProducerContext_WithABlankHeaderKey_SkipsItAndKeepsTheOthers(string key)
+    {
+        // Serilog throws on a blank property name: before this guard, one such header from an outside
+        // producer faulted the consume loop on every redelivery of the message.
+        Headers headers = new Headers();
+        headers.Add(key, Encoding.UTF8.GetBytes("ignored"));
+        headers.Add("jcm-plain", Encoding.UTF8.GetBytes("text"));
+
+        LogEvent captured = Capture(() => BusLogger.ProducerContext("orders", Message(headers)));
+
+        Assert.Equal("text", CapturingSink.Scalar(captured, "jcm-plain"));
+        Assert.DoesNotContain(captured.Properties.Keys, name => string.IsNullOrWhiteSpace(name));
+    }
+
     [Fact]
     public void ProducerContext_WithNoBodyAndNoHeaders_StillCarriesTheTopic()
     {

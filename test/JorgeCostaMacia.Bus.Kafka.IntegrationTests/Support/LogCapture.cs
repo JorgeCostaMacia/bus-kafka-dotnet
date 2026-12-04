@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
@@ -6,7 +7,8 @@ namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 /// A logger provider that watches the log of the host for the messages the bus logs when it cannot park a
 /// delivery (<see cref="ParkFailures"/>). The first such entry sets <see cref="Failure"/>, with its category
 /// and its exception, so a test that waits for a park can stop at once with the cause, and not wait for its
-/// timeout. Add it to the host with <c>builder.Logging.AddProvider</c>.
+/// timeout. It also keeps every message (<see cref="Messages"/>), so a test can check that one was never logged.
+/// Add it to the host with <c>builder.Logging.AddProvider</c>.
 /// </summary>
 public sealed class LogCapture : ILoggerProvider
 {
@@ -18,6 +20,7 @@ public sealed class LogCapture : ILoggerProvider
         "ParkingFailed"
     };
 
+    private readonly ConcurrentQueue<string> _messages = new ConcurrentQueue<string>();
     private string? _failure;
 
     /// <summary>
@@ -25,6 +28,9 @@ public sealed class LogCapture : ILoggerProvider
     /// <see langword="null"/> when there is none.
     /// </summary>
     public string? Failure => Volatile.Read(ref _failure);
+
+    /// <summary>Every message logged so far, in order.</summary>
+    public IReadOnlyCollection<string> Messages => _messages;
 
     /// <inheritdoc />
     public ILogger CreateLogger(string categoryName) => new CaptureLogger(this, categoryName);
@@ -44,6 +50,8 @@ public sealed class LogCapture : ILoggerProvider
         Exception? exception
     )
     {
+        _messages.Enqueue(message);
+
         if (ParkFailures.Contains(message))
         {
             Interlocked.CompareExchange(

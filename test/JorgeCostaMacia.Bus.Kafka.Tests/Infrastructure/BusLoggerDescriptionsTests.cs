@@ -17,9 +17,10 @@ public sealed class BusLoggerDescriptionsTests
         ["ParkedToErrorTopic"] = "Parked to the error topic.",
         ["ParkedToFaultTopic"] = "Parked to the fault topic.",
         ["DeliveryNotAcked"] = "The delivery is not acked.",
+        ["ProduceFailed"] = "The produce failed; handed to the fault handler.",
         ["DeliveryBuried"]
             = "The delivery is not parked and not acked; the next commit on its partition buries it — restart before that for a redelivery, or re-inject from the topic.",
-        ["ScheduleFailed"] = "The scheduling failed; the delivery is not acked.",
+        ["ScheduleFailed"] = "The scheduling failed; handed to the fault handler.",
         ["RetrySchedulerMissing"] = "No retry scheduler is registered; parked to the error topic as terminal.",
         ["HandedToFaultHandler"] = "The envelope is unreadable; handed to the fault handler.",
         ["EscalatedToFaultHandler"] = "The error handler failed; escalated to the fault handler.",

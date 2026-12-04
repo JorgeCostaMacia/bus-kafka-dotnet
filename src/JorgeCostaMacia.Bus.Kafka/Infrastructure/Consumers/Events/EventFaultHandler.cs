@@ -58,6 +58,8 @@ internal sealed class EventFaultHandler<TEvent, TEventSubscriber> : EventFaultHa
                 context,
                 _groupId);
 
+            // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
+            // and leave the delivery unacked as well — that would redeliver a message that is already out.
             await _producer.Produce(
                 _topic + FaultTopicSuffix,
                 new Message<Null, byte[]>
@@ -65,7 +67,7 @@ internal sealed class EventFaultHandler<TEvent, TEventSubscriber> : EventFaultHa
                     Value = JsonSerializer.SerializeToUtf8Bytes(fault, BusSerializer.Options),
                     Headers = FaultHeaders(context)
                 },
-                cancellationToken);
+                CancellationToken.None);
 
             using (BusLogger.DescriptionContext(BusLoggerDescriptions.ParkedToFaultTopic))
             {
