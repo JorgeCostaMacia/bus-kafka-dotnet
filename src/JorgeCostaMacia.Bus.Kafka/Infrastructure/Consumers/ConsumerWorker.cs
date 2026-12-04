@@ -103,7 +103,11 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedService
         _cancellation = new CancellationTokenSource();
         CancellationToken token = _cancellation.Token;
 
-        _loop = Task.Run(() => Consume(token), CancellationToken.None);
+        // the loop is assigned before it starts: a stop that the loop itself triggers (a shutdown during its
+        // first delivery) must find it, or the stop returns without canceling it.
+        Task<Task> loop = new Task<Task>(() => Consume(token));
+        _loop = loop.Unwrap();
+        loop.Start(TaskScheduler.Default);
 
         return Task.CompletedTask;
     }
