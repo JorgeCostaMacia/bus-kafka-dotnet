@@ -4,7 +4,7 @@
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.Retry.Quartz.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Retry.Quartz/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.Retry.Quartz.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Retry.Quartz/)
-[![Build](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/main.yml)
+[![Build](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/actions/workflows/release.yml)
 [![License](https://img.shields.io/github/license/JorgeCostaMacia/bus-kafka-dotnet.svg)](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/blob/main/LICENSE.txt)
 
 ---
@@ -68,7 +68,7 @@ await scheduler.TriggerJob(new JobKey(jobName, jobGroup), cancellationToken);
 
 ## Requirements
 
-The **.NET 10** SDK.
+The **.NET 10** or **.NET 11** SDK.
 
 Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the bus over Kafka) and [Quartz](https://www.nuget.org/packages/Quartz/) transitively.
 
