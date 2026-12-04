@@ -35,8 +35,9 @@ public static class ConsumerConfigurationDefaults
     public const int AutoCommitIntervalMs = 5_000;
 
     /// <summary>
-    /// Whether topics can be auto-created on subscribe. Default: <c>true</c> — topics are born on
-    /// first use with the broker's defaults (partitions/replication/min-isr) and managed broker-side.
+    /// Whether topics can be auto-created on subscribe. Default: <c>true</c> — when the broker allows it
+    /// (<c>auto.create.topics.enable</c>), topics are born on first use with the broker's defaults
+    /// (partitions/replication/min-isr) and managed broker-side.
     /// </summary>
     public const bool AllowAutoCreateTopics = true;
 
@@ -79,24 +80,24 @@ public static class ConsumerConfigurationDefaults
     public const int RetryBackoffMaxMs = 10_000;
 
     /// <summary>
-    /// Messages below which the client fetches again for a partition. Default: <c>1000</c>, against librdkafka's
-    /// 100000 — a handler is sequential, so the queue only has to hold the next message ready; 1000 keeps seconds of
-    /// handling waiting, a cushion should the broker stall for a moment, and is about the bytes cap's worth of
-    /// messages of a couple of KB. The bytes cap, <see cref="QueuedMaxMessagesKbytes"/>, is the one that bounds
-    /// memory.
+    /// Messages below which the client fetches again for a partition. Default: <c>500</c>, against librdkafka's
+    /// 100000 — a handler is sequential, so the queue only has to hold the next messages ready; 500 keeps a second
+    /// or more of handling waiting, a cushion should the broker stall for a moment, and is about the bytes cap's
+    /// worth of messages of a couple of KB. The bytes cap, <see cref="QueuedMaxMessagesKbytes"/>, is the one that
+    /// bounds memory.
     /// </summary>
-    public const int QueuedMinMessages = 1_000;
+    public const int QueuedMinMessages = 500;
 
     /// <summary>
-    /// Kilobytes of prefetched messages the consumer's queue holds at most. Default: <c>2048</c> (2 MB), against
+    /// Kilobytes of prefetched messages the consumer's queue holds at most. Default: <c>1024</c> (1 MB), against
     /// librdkafka's 65536. librdkafka sizes its defaults for one client per process, and here every handler is
     /// its own consumer, so a service hosts hundreds: at 64 MB each, a reload — or a start or a rebalance with a
-    /// backlog, when every consumer fills its queue at once — took a worker to several GB, and at 8 MB a few hundred
-    /// consumers could still take a 3 GB container past its limit. The cap does not shrink the fetches
-    /// (<c>fetch.message.max.bytes</c>, 1 MB per partition, sets those), so 2 MB still keeps a batch or two waiting;
-    /// it may be overshot by one fetch, and a message larger than it is still delivered.
+    /// backlog, when every consumer fills its queue at once — took a worker to several GB, and at 2 MB a few hundred
+    /// consumers could still hold close to 1 GB in their queues at such a peak. The cap does not shrink the fetches
+    /// (<c>fetch.message.max.bytes</c>, 1 MB per partition, sets those): it may be overshot by one fetch, so a cap
+    /// below 1 MB saves little, 1 MB still keeps a batch waiting, and a message larger than it is still delivered.
     /// </summary>
-    public const int QueuedMaxMessagesKbytes = 2_048;
+    public const int QueuedMaxMessagesKbytes = 1_024;
 
     /// <summary>Kafka client identifier. Default: <see cref="Environment.MachineName"/>.</summary>
     public static string ClientId => Environment.MachineName;

@@ -3,7 +3,7 @@ using JorgeCostaMacia.Bus.Domain.Contexts;
 namespace JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
 
 /// <summary>
-/// The Kafka event context an error handler receives when a delivery fails terminally — the
+/// The Kafka event context an error handler receives when the handler fails — the
 /// delivery's <see cref="EventContext{TEvent}"/> itself (the subscriber already ran, so the event
 /// deserializes) extended with the <see cref="IErrorContext{TError}"/> facet carrying the failure.
 /// In-process only, never serialized.
@@ -14,13 +14,13 @@ public sealed record EventErrorContext<TEvent> :
     IErrorContext<Exception>
     where TEvent : Event
 {
-    /// <summary>The failure that exhausted the delivery.</summary>
+    /// <summary>The handler's failure.</summary>
     public Exception Error { get; init; }
 
     /// <summary>Builds the error context over the failed event, its transport and its failure.</summary>
     /// <param name="message">The event payload.</param>
     /// <param name="transport">The Kafka transport for this delivery.</param>
-    /// <param name="error">The failure that exhausted the delivery.</param>
+    /// <param name="error">The handler's failure.</param>
     public EventErrorContext(
         TEvent message,
         Transport transport,

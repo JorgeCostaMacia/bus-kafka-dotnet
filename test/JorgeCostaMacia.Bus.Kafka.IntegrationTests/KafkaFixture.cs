@@ -12,8 +12,8 @@ namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 /// </summary>
 public sealed class KafkaFixture : IAsyncLifetime
 {
-    // The image the Testcontainers.Kafka 4.13.0 module is built against; the module bakes the
-    // advertised-listener wiring for it, so pin exactly this rather than a floating tag.
+    // The default image of the Testcontainers.Kafka 4.17.0 module (its obsolete KafkaBuilder.KafkaImage);
+    // the module bakes the advertised-listener wiring for it, so pin exactly this rather than a floating tag.
     private const string KafkaImage = "confluentinc/cp-kafka:7.5.12";
 
     private readonly KafkaContainer _container = new KafkaBuilder(KafkaImage)

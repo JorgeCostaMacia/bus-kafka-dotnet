@@ -18,7 +18,16 @@ namespace JorgeCostaMacia.Bus.Kafka.Retry.Quartz.Infrastructure;
 /// store, trigger-less and visible, re-firable with <c>IScheduler.TriggerJob</c> (a re-fire that
 /// fails again just stays parked; one that finally succeeds deletes the job).
 /// </para>
+/// <para>
+/// One execution of a job runs at a time (<see cref="DisallowConcurrentExecutionAttribute"/>): a
+/// recovery firing, a manual re-fire or a repetition that comes while a fire still runs waits for it,
+/// and the delete of a successful fire takes it away, so the delivery is produced once. The produce
+/// and the delete ignore the shutdown token: a canceled produce stays in the client's queue and is
+/// still delivered, so a job kept after it would produce the delivery a second time. The produce
+/// stays bounded by the producer's message timeout.
+/// </para>
 /// </remarks>
+[DisallowConcurrentExecution]
 internal sealed class RetryJob : IJob
 {
     public const string TopicKey = "topic";
@@ -46,14 +55,15 @@ internal sealed class RetryJob : IJob
 
         // a failed produce just throws: Quartz wraps it and hands it to the job listeners, and the
         // trigger repeats the produce on its own until the attempts run out — nothing to do here.
+        // CancellationToken.None: a canceled produce is still delivered, so the job must not survive it.
         await _producer.Produce(
             topic,
             new Message<Null, byte[]> { Value = body, Headers = headers },
-            cancellationToken);
+            CancellationToken.None);
 
         // produced: the job is done for good — deleting the durable job takes any pending
         // repetition with it (and cleans up a re-fired dead-letter).
-        await context.Scheduler.DeleteJob(context.JobDetail.Key, cancellationToken);
+        await context.Scheduler.DeleteJob(context.JobDetail.Key, CancellationToken.None);
     }
 
     private static string Topic(JobDataMap data)

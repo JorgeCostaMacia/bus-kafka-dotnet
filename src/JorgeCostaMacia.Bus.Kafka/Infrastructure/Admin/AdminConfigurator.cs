@@ -10,8 +10,8 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Admin;
 /// <see cref="AdminConfiguration"/> from the <c>Bus:Admin</c> section (a dedicated admin connection) and
 /// collects the topics to create at startup via <see cref="AddCommand{TCommand}"/> /
 /// <see cref="AddEvent{TEvent}"/> — mirroring the producer's mapping calls, so the two lists read the same
-/// and a missing topic is easy to spot. Declaring topics here IS the opt-in: omit the topics configurator
-/// entirely to leave provisioning to the broker.
+/// and a missing topic is easy to spot. Declaring topics here is the opt-in: without the admin lambda the bus
+/// creates no topics, and they are left to the broker or to your own tooling.
 /// </summary>
 public sealed class AdminConfigurator
 {

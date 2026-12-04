@@ -45,6 +45,19 @@ internal static class Deliveries
         return Result(JsonSerializer.SerializeToUtf8Bytes(message), headers, offset);
     }
 
+    /// <summary>A delivery with a header that has no value, as a foreign producer can send.</summary>
+    public static ConsumeResult<Ignore, byte[]> NullHeader<TMessage>(
+        TMessage message,
+        string key,
+        long offset = 10
+    )
+    {
+        Headers headers = TraceHeaders();
+        headers.Add(key, null);
+
+        return Result(JsonSerializer.SerializeToUtf8Bytes(message), headers, offset);
+    }
+
     /// <summary>A delivery whose body is not valid JSON — drives the malformed/fault path.</summary>
     public static ConsumeResult<Ignore, byte[]> Garbage(long offset = 10)
         => Result("}{ not json"u8.ToArray(), new Headers(), offset);

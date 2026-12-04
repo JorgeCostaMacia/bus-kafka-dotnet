@@ -67,6 +67,8 @@ internal static class KafkaClientCallbacks
 
         if (error.IsFatal)
         {
+            // a failure, not a clean stop: the process exits with a failure code.
+            Environment.ExitCode = 1;
             lifetime.StopApplication();
         }
     }

@@ -3,7 +3,7 @@ using JorgeCostaMacia.Bus.Domain.Contexts;
 namespace JorgeCostaMacia.Bus.Kafka.Domain.Commands.Errors;
 
 /// <summary>
-/// The Kafka command context an error handler receives when a delivery fails terminally — the
+/// The Kafka command context an error handler receives when the handler fails — the
 /// delivery's <see cref="CommandContext{TCommand}"/> itself (the handler already ran, so the
 /// command deserializes) extended with the <see cref="IErrorContext{TError}"/> facet carrying the
 /// failure. In-process only, never serialized.
@@ -14,13 +14,13 @@ public sealed record CommandErrorContext<TCommand> :
     IErrorContext<Exception>
     where TCommand : Command
 {
-    /// <summary>The failure that exhausted the delivery.</summary>
+    /// <summary>The handler's failure.</summary>
     public Exception Error { get; init; }
 
     /// <summary>Builds the error context over the failed command, its transport and its failure.</summary>
     /// <param name="message">The command payload.</param>
     /// <param name="transport">The Kafka transport for this delivery.</param>
-    /// <param name="error">The failure that exhausted the delivery.</param>
+    /// <param name="error">The handler's failure.</param>
     public CommandErrorContext(
         TCommand message,
         Transport transport,

@@ -2,6 +2,7 @@ using JorgeCostaMacia.Bus.Kafka.HealthChecks.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using BusHealth = JorgeCostaMacia.Bus.Kafka.Infrastructure.BusHealth;
+using IBrokerProbe = JorgeCostaMacia.Bus.Kafka.Infrastructure.IBrokerProbe;
 
 namespace JorgeCostaMacia.Bus.Kafka.HealthChecks;
 
@@ -15,7 +16,8 @@ public static class HealthChecksContext
     /// <summary>
     /// Registers the Kafka bus health check: healthy while the bus reaches the brokers (an untouched
     /// bus counts as reachable — nothing observed yet), the failure status once the client reports
-    /// every broker down, until a successful produce or consumed delivery flips it back. Tag it
+    /// every broker down, until a successful produce or consumed delivery, or a probe of the cluster while
+    /// it is down, flips it back. Tag it
     /// (typically <c>"ready"</c>) to pick which health endpoints run it.
     /// </summary>
     /// <param name="builder">The health checks builder.</param>
@@ -34,7 +36,9 @@ public static class HealthChecksContext
         => builder.Add(
             new HealthCheckRegistration(
                 name,
-                provider => new BusHealthCheck(provider.GetRequiredService<BusHealth>()),
+                provider => new BusHealthCheck(
+                    provider.GetRequiredService<BusHealth>(),
+                    provider.GetRequiredService<IBrokerProbe>()),
                 failureStatus,
                 tags));
 }

@@ -10,8 +10,12 @@ internal sealed class ProducerFake : IProducer
     public List<(string Topic, Message<Null, byte[]> Message)> Produced { get; }
         = new List<(string Topic, Message<Null, byte[]> Message)>();
 
-    /// <summary>When set, every produce throws it — the broker-down seam.</summary>
+    /// <summary>When set, every produce fails with it — the broker-down seam. A faulted task, never a synchronous
+    /// throw, as the real producer is asynchronous.</summary>
     public Exception? Failure { get; set; }
+
+    /// <summary>The token of every produce, in order.</summary>
+    public List<CancellationToken> Tokens { get; } = new List<CancellationToken>();
 
     public Task Produce(
         string topic,
@@ -19,9 +23,11 @@ internal sealed class ProducerFake : IProducer
         CancellationToken cancellationToken = default
     )
     {
+        Tokens.Add(cancellationToken);
+
         if (Failure is not null)
         {
-            throw Failure;
+            return Task.FromException(Failure);
         }
 
         Produced.Add((topic, message));

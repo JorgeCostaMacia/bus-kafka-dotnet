@@ -140,6 +140,28 @@ public sealed class RetryJobTests
         Assert.Null(await scheduler.GetJobDetail(job.Key, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public void RetryJob_IsDeclared_RunsOneExecutionAtATime() =>
+        // a recovery firing, a manual re-fire or a late repetition must wait for a running fire, or the
+        // delivery is produced twice.
+        Assert.True(Attribute.IsDefined(typeof(RetryJob), typeof(DisallowConcurrentExecutionAttribute)));
+
+    [Fact]
+    public async Task Execute_ACanceledFire_ProducesWithoutTheShutdownToken()
+    {
+        // a canceled produce of the real client is still delivered: the job must not be kept after it.
+        using CancellationTokenSource shutdown = new CancellationTokenSource();
+        (IScheduler scheduler, IJobDetail job, ITrigger trigger) = await Seed();
+        await shutdown.CancelAsync();
+
+        await new RetryJob(_producer).Execute(
+            new JobExecutionContextFake(Data(), job, trigger, scheduler),
+            shutdown.Token);
+
+        Assert.Equal(CancellationToken.None, Assert.Single(_producer.Tokens));
+        Assert.Null(await scheduler.GetJobDetail(job.Key, TestContext.Current.CancellationToken));
+    }
+
     /// <summary>Fires the job over a freshly seeded scheduler — for tests that only exercise the produce.</summary>
     private async Task Execute(JobDataMap data)
     {
@@ -156,7 +178,7 @@ public sealed class RetryJobTests
     )
         => new RetryJob(_producer).Execute(
             new JobExecutionContextFake(data, job, trigger, scheduler),
-            CancellationToken.None).AsTask();
+            TestContext.Current.CancellationToken).AsTask();
 
     /// <summary>
     /// A real in-memory scheduler (never started) seeded with the durable job — with its repeating
@@ -169,28 +191,28 @@ public sealed class RetryJobTests
             ["quartz.scheduler.instanceName"] = $"test-{Guid.NewGuid():N}",
             ["quartz.jobStore.type"] = "Quartz.Simpl.RAMJobStore, Quartz",
             ["quartz.threadPool.threadCount"] = "1"
-        }).Build().GetScheduler();
+        }).Build().GetScheduler(TestContext.Current.CancellationToken);
 
         IJobDetail job = JobBuilder.Create<RetryJob>()
-            .WithIdentity("message-1:0", "orders")
+            .WithIdentity("orders.handler:message-1:0", "orders")
             .WithDescription("orders.handler")
             .StoreDurably()
             .Build();
 
         ITrigger trigger = TriggerBuilder.Create()
             .ForJob(job)
-            .WithIdentity("message-1:0", "orders")
+            .WithIdentity("orders.handler:message-1:0", "orders")
             .StartAt(DateTimeOffset.UtcNow.AddMinutes(30))
             .WithSimpleSchedule(schedule => schedule.WithInterval(TimeSpan.FromMinutes(5)).WithRepeatCount(4))
             .Build();
 
         if (parked)
         {
-            await scheduler.AddJob(job);
+            await scheduler.AddJob(job, new AddJobOptions(), TestContext.Current.CancellationToken);
         }
         else
         {
-            await scheduler.ScheduleJob(job, trigger);
+            await scheduler.ScheduleJob(job, trigger, new ScheduleJobOptions(), TestContext.Current.CancellationToken);
         }
 
         return (scheduler, job, trigger);

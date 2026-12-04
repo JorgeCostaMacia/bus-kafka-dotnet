@@ -80,10 +80,15 @@ public sealed record Transport : ITransport
             .ToImmutableList();
 
     /// <summary>Decodes one header's value: a GUID for the envelope's binary GUID keys, best-effort UTF-8
-    /// otherwise.</summary>
+    /// otherwise; an empty text for a header without a value (a foreign producer can send one).</summary>
     private static string Decode(IHeader header)
     {
-        byte[] value = header.GetValueBytes();
+        byte[]? value = header.GetValueBytes();
+
+        if (value is null)
+        {
+            return string.Empty;
+        }
 
         return TransportHeaders.GuidHeaders.Contains(header.Key) && value.Length == 16
             ? new Guid(value).ToString()
@@ -101,22 +106,26 @@ public sealed record Transport : ITransport
 
         foreach (IHeader header in Headers)
         {
-            clonedHeaders.Add(header.Key, (byte[])header.GetValueBytes().Clone());
+            // a header without a value (a foreign producer can send one) is copied without a value.
+            byte[]? value = header.GetValueBytes();
+
+            clonedHeaders.Add(header.Key, value is null ? null : (byte[])value.Clone());
         }
 
         return clonedHeaders;
     }
 
-    /// <summary>Returns the raw bytes of the last header with the given <paramref name="key"/>.</summary>
+    /// <summary>Returns the raw bytes of the last header with the given <paramref name="key"/> — empty when the
+    /// header is present without a value.</summary>
     /// <param name="key">The header key.</param>
     /// <returns>The header value as bytes.</returns>
     /// <exception cref="KeyNotFoundException">No header with <paramref name="key"/> is present.</exception>
     public byte[] GetHeader(string key)
     {
-        byte[]? header = Headers.LastOrDefault(e => e.Key == key)?.GetValueBytes()
+        IHeader header = Headers.LastOrDefault(e => e.Key == key)
             ?? throw new KeyNotFoundException($"The key '{key}' was not present in the headers collection.");
 
-        return header;
+        return header.GetValueBytes() ?? Array.Empty<byte>();
     }
 
     /// <summary>Reads the header with the given <paramref name="key"/> as a <see cref="Guid"/>.</summary>

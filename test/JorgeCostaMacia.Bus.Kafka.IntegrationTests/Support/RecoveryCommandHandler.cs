@@ -10,7 +10,8 @@ namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 /// </summary>
 public sealed class RecoveryCommandHandler : CommandHandler<ChaosCommand>
 {
-    private static readonly TimeSpan _perRecordDelay = TimeSpan.FromMilliseconds(20);
+    // 100 records take about 5 seconds to drain, so the freeze after the first 10 falls well inside it.
+    private static readonly TimeSpan _perRecordDelay = TimeSpan.FromMilliseconds(50);
 
     private readonly RecoveryProbe _probe;
 

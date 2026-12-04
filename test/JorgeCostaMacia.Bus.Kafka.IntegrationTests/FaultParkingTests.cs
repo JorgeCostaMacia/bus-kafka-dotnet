@@ -3,6 +3,7 @@ using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
@@ -10,9 +11,11 @@ namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 /// End-to-end proof of the fault lane: a malformed body — raw bytes that never deserialize to the
 /// command — is produced straight to the consumer's topic, so the delivery breaks while building the
 /// context (before any handler runs) and is parked to <c>{topic}.fault</c>. The assertion reads the
-/// message back straight from the broker (a bare consumer on a throwaway group at
-/// <see cref="AutoOffsetReset.Earliest"/>, bypassing the bus), so it observes the parked fault truly
-/// sitting on the lazily-born <c>.fault</c> topic, stamped with the failing group.
+/// message back straight from the broker (a bare consumer assigned to the topic's partitions at
+/// <see cref="Offset.Beginning"/>, bypassing the bus), so it observes the parked fault truly sitting on
+/// the <c>.fault</c> topic, stamped with the failing group. The test creates the topic and its
+/// <c>.fault</c> topic before the host starts, so no step waits for a topic that a produce creates, and
+/// it fails at once when the bus logs that it could not park the delivery.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class FaultParkingTests : IClassFixture<KafkaFixture>
@@ -40,8 +43,12 @@ public sealed class FaultParkingTests : IClassFixture<KafkaFixture>
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         IConfiguration configuration = _fixture.BuildConfiguration();
+        LogCapture logs = new LogCapture();
+
+        await Broker.CreateTopicsAsync(configuration, new string[] { Topic, FaultTopic }, cancellationToken);
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.AddProvider(logs);
         builder.Services.AddBusContext(
             configuration,
             producer => producer.AddCommand<FaultCommand>(Topic),
@@ -67,6 +74,7 @@ public sealed class FaultParkingTests : IClassFixture<KafkaFixture>
                 configuration,
                 FaultTopic,
                 TimeSpan.FromSeconds(120),
+                logs,
                 cancellationToken);
 
             Assert.True(parked is not null, $"Nothing was parked to '{FaultTopic}' within 120 seconds.");

@@ -14,8 +14,8 @@ namespace JorgeCostaMacia.Bus.Kafka.Retry.Quartz.IntegrationTests;
 /// </summary>
 public sealed class RetryQuartzFixture : IAsyncLifetime
 {
-    // The image the Testcontainers.Kafka 4.13.0 module is built against; the module bakes the
-    // advertised-listener wiring for it, so pin exactly this rather than a floating tag.
+    // The default image of the Testcontainers.Kafka 4.17.0 module (its obsolete KafkaBuilder.KafkaImage);
+    // the module bakes the advertised-listener wiring for it, so pin exactly this rather than a floating tag.
     private const string KafkaImage = "confluentinc/cp-kafka:7.5.12";
     private const string PostgresImage = "postgres:16";
 
@@ -78,16 +78,24 @@ public sealed class RetryQuartzFixture : IAsyncLifetime
             .Build();
     }
 
-    /// <summary>Counts the durable jobs parked in the Quartz store — a positive count is a retry parked in
-    /// Postgres.</summary>
+    /// <summary>Counts the durable jobs of one topic parked in the Quartz store — a positive count is a retry
+    /// parked in Postgres. The scheduler parks each retry in the job group of its topic, so the tests of the
+    /// class, each on its own topic, do not see the jobs of the others.</summary>
+    /// <param name="topic">The topic whose retries are counted (the job group).</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
-    /// <returns>The number of rows in <c>qrtz_job_details</c>.</returns>
-    public async Task<long> CountParkedJobs(CancellationToken cancellationToken)
+    /// <returns>The number of rows of the topic in <c>qrtz_job_details</c>.</returns>
+    public async Task<long> CountParkedJobs(
+        string topic,
+        CancellationToken cancellationToken
+    )
     {
         await using NpgsqlConnection connection = new NpgsqlConnection(PostgresConnectionString);
         await connection.OpenAsync(cancellationToken);
 
-        await using NpgsqlCommand command = new NpgsqlCommand("SELECT count(*) FROM qrtz_job_details", connection);
+        await using NpgsqlCommand command = new NpgsqlCommand(
+            "SELECT count(*) FROM qrtz_job_details WHERE job_group = @topic",
+            connection);
+        command.Parameters.AddWithValue("topic", topic);
 
         return (long)(await command.ExecuteScalarAsync(cancellationToken))!;
     }

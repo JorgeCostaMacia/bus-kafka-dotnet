@@ -1,4 +1,5 @@
 using JorgeCostaMacia.Bus.Kafka.HealthChecks.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.HealthChecks.Tests.Support;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using BusHealth = JorgeCostaMacia.Bus.Kafka.Infrastructure.BusHealth;
 
@@ -7,6 +8,7 @@ namespace JorgeCostaMacia.Bus.Kafka.HealthChecks.Tests.Infrastructure;
 public sealed class BusHealthCheckTests
 {
     private readonly BusHealth _health = new BusHealth();
+    private readonly BrokerProbeFake _probe = new BrokerProbeFake();
 
     private static HealthCheckContext Context(
         IHealthCheck check,
@@ -18,39 +20,56 @@ public sealed class BusHealthCheckTests
         };
 
     [Fact]
-    public async Task CheckHealthAsync_BrokersReachable_ReportsHealthy()
+    public async Task CheckHealthAsync_BrokersReachable_ReportsHealthyWithoutProbing()
     {
-        BusHealthCheck check = new BusHealthCheck(_health);
+        BusHealthCheck check = new BusHealthCheck(_health, _probe);
 
         HealthCheckResult result = await check.CheckHealthAsync(Context(check), TestContext.Current.CancellationToken);
 
         Assert.Equal(HealthStatus.Healthy, result.Status);
         Assert.Equal("The bus reaches the Kafka brokers.", result.Description);
+        Assert.Equal(0, _probe.Calls);
     }
 
     [Fact]
-    public async Task CheckHealthAsync_AllBrokersDown_ReportsUnhealthyByDefaultWithTheFlipInstant()
+    public async Task CheckHealthAsync_AllBrokersDownAndNoAnswer_ReportsUnhealthyByDefaultWithTheFlipInstant()
     {
         _health.Down();
-        BusHealthCheck check = new BusHealthCheck(_health);
+        BusHealthCheck check = new BusHealthCheck(_health, _probe);
 
         HealthCheckResult result = await check.CheckHealthAsync(Context(check), TestContext.Current.CancellationToken);
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Equal("All Kafka brokers are unreachable.", result.Description);
         Assert.Equal(_health.ChangedAt, result.Data["changedAt"]);
+        Assert.Equal(1, _probe.Calls);
     }
 
     [Fact]
     public async Task CheckHealthAsync_AllBrokersDown_HonorsTheRegistrationFailureStatus()
     {
         _health.Down();
-        BusHealthCheck check = new BusHealthCheck(_health);
+        BusHealthCheck check = new BusHealthCheck(_health, _probe);
 
         HealthCheckResult result = await check.CheckHealthAsync(
             Context(check, HealthStatus.Degraded),
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HealthStatus.Degraded, result.Status);
+    }
+
+    [Fact]
+    public async Task CheckHealthAsync_AllBrokersDownAndABrokerAnswers_ReportsHealthyAndSetsTheTrackerUp()
+    {
+        // the client sends no signal when the brokers come back: without the probe, a service with no
+        // traffic would stay down for good.
+        _health.Down();
+        _probe.Answers = true;
+        BusHealthCheck check = new BusHealthCheck(_health, _probe);
+
+        HealthCheckResult result = await check.CheckHealthAsync(Context(check), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Healthy, result.Status);
+        Assert.True(_health.IsUp);
     }
 }
