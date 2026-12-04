@@ -1,3 +1,4 @@
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
@@ -5,7 +6,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
 /// The package's wiring: it reads the arguments and the configuration as a .NET host does, and runs the
-/// <see cref="AdminWorker"/> over a Confluent.Kafka <see cref="Admin"/>, writing to the standard output.
+/// <see cref="TopicProvisioner"/> over a Confluent.Kafka <see cref="TopicAdmin"/>, writing to the standard output.
 /// </summary>
 internal static class AdminInfrastructureContext
 {
@@ -13,20 +14,20 @@ internal static class AdminInfrastructureContext
 
     /// <summary>Runs one provisioning over the program's arguments and configuration.</summary>
     /// <param name="args">The program's arguments: <c>--dry-run</c> and configuration overrides.</param>
-    /// <param name="admin">Declares the topics to create, with their partition counts.</param>
+    /// <param name="topics">Declares the topics to create, with their partition counts.</param>
     /// <param name="cancellationToken">A token to cancel the run.</param>
     /// <returns>The exit code of the run.</returns>
-    internal static Task<int> Provision(
+    internal static Task<int> ProvisionTopics(
         string[] args,
-        Action<AdminConfigurator> admin,
+        Action<TopicConfigurator> topics,
         CancellationToken cancellationToken
     )
     {
         (bool dryRun, string[] configurationArguments) = ReadArguments(args);
         IConfiguration configuration = BuildConfiguration(configurationArguments, AppContext.BaseDirectory);
-        AdminWorker worker = new AdminWorker(adminClientConfig => new Admin(adminClientConfig), Console.Out);
+        TopicProvisioner provisioner = new TopicProvisioner(adminClientConfig => new TopicAdmin(adminClientConfig), Console.Out);
 
-        return worker.Provision(configuration, dryRun, admin, cancellationToken);
+        return provisioner.Provision(configuration, dryRun, topics, cancellationToken);
     }
 
     /// <summary>Takes <c>--dry-run</c> out of the arguments, so the command-line source reads only configuration.</summary>

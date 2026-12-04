@@ -7,7 +7,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 /// The seam that lets the provisioning run over a broker in memory, as <c>IProducer</c> and <c>IConsumer</c> do for
 /// the transport.
 /// </summary>
-internal interface IAdmin : IDisposable
+internal interface ITopicAdmin : IDisposable
 {
     /// <summary>Reads the topics that the broker has.</summary>
     /// <param name="cancellationToken">A token to cancel the operation.</param>

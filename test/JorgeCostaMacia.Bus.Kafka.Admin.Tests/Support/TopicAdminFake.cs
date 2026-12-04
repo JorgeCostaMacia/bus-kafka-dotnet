@@ -8,7 +8,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 /// A broker in memory: it knows some topics with their partition counts, rejects the topics it is told to
 /// reject, and records every create request, so a test can read what the provisioning asked for.
 /// </summary>
-internal sealed class AdminFake : IAdmin
+internal sealed class TopicAdminFake : ITopicAdmin
 {
     private readonly Dictionary<string, int> _topics;
     private readonly Dictionary<string, string> _rejected;
@@ -18,7 +18,7 @@ internal sealed class AdminFake : IAdmin
     /// <param name="topics">The topics that exist, with their partition counts.</param>
     /// <param name="rejected">The topics that a create request rejects, with the broker's reason.</param>
     /// <param name="unreachable">Whether every request fails as if no broker answered.</param>
-    public AdminFake(
+    public TopicAdminFake(
         IReadOnlyDictionary<string, int>? topics = null,
         IReadOnlyDictionary<string, string>? rejected = null,
         bool unreachable = false
@@ -39,7 +39,7 @@ internal sealed class AdminFake : IAdmin
     public bool Disposed { get; private set; }
 
     /// <inheritdoc />
-    Task<IReadOnlyDictionary<string, int>> IAdmin.Topics(CancellationToken cancellationToken)
+    Task<IReadOnlyDictionary<string, int>> ITopicAdmin.Topics(CancellationToken cancellationToken)
     {
         if (_unreachable)
         {

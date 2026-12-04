@@ -3,22 +3,22 @@ using Confluent.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
 /// One provisioning run: collect the declared topics, bind the connection, read the topics that exist, create
 /// the missing ones in batches, and write one line per topic and a summary. Returns the exit code.
 /// </summary>
-internal sealed class AdminWorker
+internal sealed class TopicProvisioner
 {
-    private readonly Func<AdminClientConfig, IAdmin> _connect;
+    private readonly Func<AdminClientConfig, ITopicAdmin> _connect;
     private readonly TextWriter _output;
 
     /// <summary>Builds the worker.</summary>
     /// <param name="connect">Builds the admin calls over the admin connection.</param>
     /// <param name="output">Where the lines go.</param>
-    public AdminWorker(
-        Func<AdminClientConfig, IAdmin> connect,
+    public TopicProvisioner(
+        Func<AdminClientConfig, ITopicAdmin> connect,
         TextWriter output
     )
     {
@@ -29,22 +29,22 @@ internal sealed class AdminWorker
     /// <summary>Runs the provisioning.</summary>
     /// <param name="configuration">The configuration that holds the <c>Bus:Admin</c> section.</param>
     /// <param name="dryRun">Whether to report what the run would do, without creating a topic.</param>
-    /// <param name="admin">The program's map of the topics to create.</param>
+    /// <param name="topics">The program's map of the topics to create.</param>
     /// <param name="cancellationToken">A token to cancel the run.</param>
     /// <returns><c>0</c> when every topic was created or existed; <c>1</c> on any error.</returns>
     public async Task<int> Provision(
         IConfiguration configuration,
         bool dryRun,
-        Action<AdminConfigurator> admin,
+        Action<TopicConfigurator> topics,
         CancellationToken cancellationToken
     )
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
         AdminConfiguration adminConfiguration;
 
         try
         {
-            admin(configurator);
+            topics(configurator);
             adminConfiguration = AdminConfiguration.Bind(configuration);
         }
         catch (InvalidOperationException exception)
@@ -58,7 +58,7 @@ internal sealed class AdminWorker
 
         if (configurator.Topics.Count > 0)
         {
-            using IAdmin adminClient = _connect(adminConfiguration.AdminClientConfig);
+            using ITopicAdmin adminClient = _connect(adminConfiguration.AdminClientConfig);
 
             IReadOnlyDictionary<string, int> existing;
 
@@ -139,7 +139,7 @@ internal sealed class AdminWorker
 
     /// <summary>Creates the missing topics in batches and writes a line for each.</summary>
     private async Task Create(
-        IAdmin adminClient,
+        ITopicAdmin adminClient,
         List<AdminTopic> missing,
         int batchSize,
         Counts counts,

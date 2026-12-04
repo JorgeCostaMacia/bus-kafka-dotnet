@@ -2,19 +2,19 @@ using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
 /// Collects the topics to create, through <see cref="AddCommand{TCommand}"/> and <see cref="AddEvent{TEvent}"/>,
 /// which mirror the producer's mapping calls, so a provisioning map reads like the producer map of the same
-/// contracts. <see cref="AdminContext.Provision"/> passes one to the program's map and creates what it collected.
+/// contracts. <see cref="AdminContext.ProvisionTopics"/> passes one to the program's map and creates what it collected.
 /// </summary>
-public sealed class AdminConfigurator
+public sealed class TopicConfigurator
 {
     private readonly List<AdminTopic> _topics = new List<AdminTopic>();
 
-    /// <summary>Creates an empty configurator; <see cref="AdminContext.Provision"/> is the one that creates it.</summary>
-    internal AdminConfigurator()
+    /// <summary>Creates an empty configurator; <see cref="AdminContext.ProvisionTopics"/> is the one that creates it.</summary>
+    internal TopicConfigurator()
     {
     }
 
@@ -27,7 +27,7 @@ public sealed class AdminConfigurator
     /// <param name="partitions">The partition count; <c>-1</c> (the default) takes the broker's default count.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
     /// <exception cref="InvalidOperationException">The topic is already declared.</exception>
-    public AdminConfigurator AddCommand<TCommand>(
+    public TopicConfigurator AddCommand<TCommand>(
         string topic,
         int partitions = -1
     )
@@ -40,7 +40,7 @@ public sealed class AdminConfigurator
     /// <param name="partitions">The partition count; <c>-1</c> (the default) takes the broker's default count.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
     /// <exception cref="InvalidOperationException">The topic is already declared.</exception>
-    public AdminConfigurator AddEvent<TEvent>(
+    public TopicConfigurator AddEvent<TEvent>(
         string topic,
         int partitions = -1
     )
@@ -51,7 +51,7 @@ public sealed class AdminConfigurator
     /// <param name="topic">The Kafka topic to create.</param>
     /// <param name="partitions">The partition count (<c>-1</c> = the broker's default).</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
-    private AdminConfigurator AddTopic(
+    private TopicConfigurator AddTopic(
         string topic,
         int partitions
     )

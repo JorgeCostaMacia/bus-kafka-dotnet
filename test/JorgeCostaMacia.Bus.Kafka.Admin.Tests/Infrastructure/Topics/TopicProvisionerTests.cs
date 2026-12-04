@@ -1,15 +1,16 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure.Topics;
 
 /// <summary>
 /// The provisioning run over a broker in memory: what it creates, what it leaves alone, the line it writes
 /// for each topic and the exit code. The real broker is in <c>TopicProvisioningTests</c> of the integration
 /// suite.
 /// </summary>
-public sealed class AdminWorkerTests
+public sealed class TopicProvisionerTests
 {
     private const string Place = "shop.v1.orders.place.command";
     private const string Placed = "shop.v1.orders.placed.event";
@@ -18,7 +19,7 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_ATopicDeclaredTwice_Returns1AndSendsNoRequest()
     {
-        Run run = await Provision(admin => admin
+        Run run = await Provision(topics => topics
             .AddCommand<TestCommand>(Place, 4)
             .AddCommand<TestCommand>(Place, 4));
 
@@ -36,7 +37,7 @@ public sealed class AdminWorkerTests
         Dictionary<string, string?> values = Values();
         values.Remove(key);
 
-        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4), configuration: values);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), configuration: values);
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains(key, run.Output);
@@ -46,7 +47,7 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_AMissingTopic_CreatesItAndWritesTheCreatedLine()
     {
-        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4));
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4));
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(4, run.Broker.Topics[Place]);
@@ -57,9 +58,9 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_AnExistingTopicWithTheDeclaredCount_WritesTheExistsLine()
     {
-        AdminFake broker = new AdminFake(topics: new Dictionary<string, int>() { [Place] = 4 });
+        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Place] = 4 });
 
-        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4), broker);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains($"exists {Place} (4 partitions)", run.Lines);
@@ -69,9 +70,9 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_AnExistingTopicWithAnotherCount_WarnsAndDoesNotCreate()
     {
-        AdminFake broker = new AdminFake(topics: new Dictionary<string, int>() { [Place] = 8 });
+        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Place] = 8 });
 
-        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4), broker);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(8, broker.Topics[Place]);
@@ -82,9 +83,9 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_AnExistingTopicDeclaredWithMinusOne_DoesNotWarn()
     {
-        AdminFake broker = new AdminFake(topics: new Dictionary<string, int>() { [Placed] = 8 });
+        TopicAdminFake broker = new TopicAdminFake(topics: new Dictionary<string, int>() { [Placed] = 8 });
 
-        Run run = await Provision(admin => admin.AddEvent<TestEvent>(Placed), broker);
+        Run run = await Provision(topics => topics.AddEvent<TestEvent>(Placed), broker);
 
         Assert.Contains($"exists {Placed} (8 partitions)", run.Lines);
     }
@@ -92,14 +93,14 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_SixtyMissingTopics_CreatesThemIn25_25_10()
     {
-        AdminFake broker = new AdminFake();
+        TopicAdminFake broker = new TopicAdminFake();
 
         Run run = await Provision(
-            admin =>
+            topics =>
             {
                 for (int index = 0; index < 60; index++)
                 {
-                    admin.AddCommand<TestCommand>($"shop.v1.topic-{index}.command", 1);
+                    topics.AddCommand<TestCommand>($"shop.v1.topic-{index}.command", 1);
                 }
             },
             broker,
@@ -112,10 +113,10 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_ABatchSizeBelowOne_CreatesOneTopicPerRequest()
     {
-        AdminFake broker = new AdminFake();
+        TopicAdminFake broker = new TopicAdminFake();
 
         await Provision(
-            admin => admin
+            topics => topics
                 .AddCommand<TestCommand>(Place, 1)
                 .AddCommand<TestCommand>(Cancel, 1),
             broker,
@@ -127,11 +128,11 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_OneTopicFails_CreatesTheOthersAndReturns1()
     {
-        AdminFake broker = new AdminFake(
+        TopicAdminFake broker = new TopicAdminFake(
             rejected: new Dictionary<string, string>() { [Cancel] = "Topic name is not allowed" });
 
         Run run = await Provision(
-            admin => admin
+            topics => topics
                 .AddCommand<TestCommand>(Place, 4)
                 .AddCommand<TestCommand>(Cancel, 4)
                 .AddEvent<TestEvent>(Placed, 4),
@@ -147,8 +148,8 @@ public sealed class AdminWorkerTests
     public async Task Provision_AnUnreachableBroker_Returns1()
     {
         Run run = await Provision(
-            admin => admin.AddCommand<TestCommand>(Place, 4),
-            new AdminFake(unreachable: true));
+            topics => topics.AddCommand<TestCommand>(Place, 4),
+            new TopicAdminFake(unreachable: true));
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains("the broker could not be reached", run.Output);
@@ -159,17 +160,17 @@ public sealed class AdminWorkerTests
     {
         Dictionary<string, int> existing = Enumerable.Range(0, 5)
             .ToDictionary(index => $"shop.v1.existing-{index}.event", _ => 4);
-        AdminFake broker = new AdminFake(topics: existing);
+        TopicAdminFake broker = new TopicAdminFake(topics: existing);
 
         Run run = await Provision(
-            admin =>
+            topics =>
             {
                 foreach (string topic in existing.Keys)
                 {
-                    admin.AddEvent<TestEvent>(topic, 4);
+                    topics.AddEvent<TestEvent>(topic, 4);
                 }
 
-                admin.AddCommand<TestCommand>(Place, 4).AddCommand<TestCommand>(Cancel, 4);
+                topics.AddCommand<TestCommand>(Place, 4).AddCommand<TestCommand>(Cancel, 4);
             },
             broker);
 
@@ -179,9 +180,9 @@ public sealed class AdminWorkerTests
     [Fact]
     public async Task Provision_DryRun_CreatesNothingAndWritesWouldCreate()
     {
-        AdminFake broker = new AdminFake();
+        TopicAdminFake broker = new TopicAdminFake();
 
-        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4), broker, dryRun: true);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker, dryRun: true);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Empty(broker.CreateRequests);
@@ -207,17 +208,17 @@ public sealed class AdminWorkerTests
     }
 
     private static async Task<Run> Provision(
-        Action<AdminConfigurator> admin,
-        AdminFake? broker = null,
+        Action<TopicConfigurator> topics,
+        TopicAdminFake? broker = null,
         Dictionary<string, string?>? configuration = null,
         bool dryRun = false
     )
     {
-        AdminFake fake = broker ?? new AdminFake();
+        TopicAdminFake fake = broker ?? new TopicAdminFake();
         bool connected = false;
         StringWriter output = new StringWriter();
 
-        AdminWorker worker = new AdminWorker(
+        TopicProvisioner worker = new TopicProvisioner(
             _ =>
             {
                 connected = true;
@@ -229,14 +230,14 @@ public sealed class AdminWorkerTests
         int exitCode = await worker.Provision(
             new ConfigurationBuilder().AddInMemoryCollection(configuration ?? Values()).Build(),
             dryRun,
-            admin,
+            topics,
             TestContext.Current.CancellationToken);
 
         return new Run(exitCode, output.ToString(), fake, connected);
     }
 
     /// <summary>What one provisioning run returned and wrote.</summary>
-    private sealed record Run(int ExitCode, string Output, AdminFake Broker, bool Connected)
+    private sealed record Run(int ExitCode, string Output, TopicAdminFake Broker, bool Connected)
     {
         public string[] Lines => Output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }

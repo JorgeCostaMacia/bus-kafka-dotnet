@@ -2,10 +2,10 @@ using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
-/// <summary>The <see cref="IAdmin"/> over a Confluent.Kafka admin client.</summary>
-internal sealed class Admin : IAdmin
+/// <summary>The <see cref="ITopicAdmin"/> over a Confluent.Kafka admin client.</summary>
+internal sealed class TopicAdmin : ITopicAdmin
 {
     // The window of each admin round-trip, so a run against a broker that does not answer ends with an error
     // instead of waiting for the client's own, longer, timeouts.
@@ -15,7 +15,7 @@ internal sealed class Admin : IAdmin
 
     /// <summary>Builds the admin client.</summary>
     /// <param name="adminClientConfig">The connection of the admin user.</param>
-    public Admin(AdminClientConfig adminClientConfig)
+    public TopicAdmin(AdminClientConfig adminClientConfig)
     {
         _adminClient = new AdminClientBuilder(adminClientConfig).Build();
     }
