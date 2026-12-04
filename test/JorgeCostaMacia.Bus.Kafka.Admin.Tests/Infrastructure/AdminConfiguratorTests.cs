@@ -1,6 +1,8 @@
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
 
 public sealed class AdminConfiguratorTests
 {
@@ -11,7 +13,7 @@ public sealed class AdminConfiguratorTests
 
         configurator.AddCommand<TestCommand>("orders", 5);
 
-        Assert.Equal(new DeclaredTopic("orders", 5), Assert.Single(configurator.Topics));
+        Assert.Equal(new AdminTopic("orders", 5), Assert.Single(configurator.Topics));
     }
 
     [Fact]
@@ -21,7 +23,7 @@ public sealed class AdminConfiguratorTests
 
         configurator.AddEvent<TestEvent>("orders.created", 3);
 
-        Assert.Equal(new DeclaredTopic("orders.created", 3), Assert.Single(configurator.Topics));
+        Assert.Equal(new AdminTopic("orders.created", 3), Assert.Single(configurator.Topics));
     }
 
     [Fact]
@@ -31,7 +33,7 @@ public sealed class AdminConfiguratorTests
 
         configurator.AddCommand<TestCommand>("orders");
 
-        Assert.Equal(new DeclaredTopic("orders", -1), Assert.Single(configurator.Topics));
+        Assert.Equal(new AdminTopic("orders", -1), Assert.Single(configurator.Topics));
     }
 
     [Fact]

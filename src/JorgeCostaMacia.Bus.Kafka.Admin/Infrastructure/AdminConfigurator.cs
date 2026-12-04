@@ -1,24 +1,25 @@
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
 /// Collects the topics to create, through <see cref="AddCommand{TCommand}"/> and <see cref="AddEvent{TEvent}"/>,
 /// which mirror the producer's mapping calls, so a provisioning map reads like the producer map of the same
-/// contracts. <see cref="KafkaAdmin.Provision"/> passes one to the program's map and creates what it collected.
+/// contracts. <see cref="AdminContext.Provision"/> passes one to the program's map and creates what it collected.
 /// </summary>
 public sealed class AdminConfigurator
 {
-    private readonly List<DeclaredTopic> _topics = new List<DeclaredTopic>();
+    private readonly List<AdminTopic> _topics = new List<AdminTopic>();
 
-    /// <summary>Creates an empty configurator; <see cref="KafkaAdmin.Provision"/> is the one that creates it.</summary>
+    /// <summary>Creates an empty configurator; <see cref="AdminContext.Provision"/> is the one that creates it.</summary>
     internal AdminConfigurator()
     {
     }
 
     /// <summary>The declared topics, in the order of their declaration.</summary>
-    internal IReadOnlyList<DeclaredTopic> Topics => _topics;
+    internal IReadOnlyList<AdminTopic> Topics => _topics;
 
     /// <summary>Declares a command's topic to create.</summary>
     /// <typeparam name="TCommand">The command type: it mirrors the producer mapping, so both lists read alike.</typeparam>
@@ -60,7 +61,7 @@ public sealed class AdminConfigurator
             throw new InvalidOperationException($"'{topic}' is declared twice as a topic to create.");
         }
 
-        _topics.Add(new DeclaredTopic(topic, partitions));
+        _topics.Add(new AdminTopic(topic, partitions));
 
         return this;
     }

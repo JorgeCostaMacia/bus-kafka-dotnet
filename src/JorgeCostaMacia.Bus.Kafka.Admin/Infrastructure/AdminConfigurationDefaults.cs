@@ -1,4 +1,4 @@
-namespace JorgeCostaMacia.Bus.Kafka.Admin;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
 /// The provisioning defaults that an <see cref="AdminConfiguration"/> falls back to for the values that the

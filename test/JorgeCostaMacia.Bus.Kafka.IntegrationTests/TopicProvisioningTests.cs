@@ -1,11 +1,12 @@
 using JorgeCostaMacia.Bus.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
 /// Topic provisioning against a real broker, through the public entry point that a contracts repository calls:
-/// <see cref="KafkaAdmin.Provision"/> with the connection passed as command-line arguments. Every assertion reads
+/// <see cref="AdminContext.Provision"/> with the connection passed as command-line arguments. Every assertion reads
 /// the broker's own metadata, not the lines that the run writes; those lines are pinned by the unit tests.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -134,7 +135,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             "--Bus:Admin:SaslPassword=test"
         };
 
-        return KafkaAdmin.Provision(connection.Concat(extra).ToArray(), admin, TestContext.Current.CancellationToken);
+        return AdminContext.Provision(connection.Concat(extra).ToArray(), admin, TestContext.Current.CancellationToken);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

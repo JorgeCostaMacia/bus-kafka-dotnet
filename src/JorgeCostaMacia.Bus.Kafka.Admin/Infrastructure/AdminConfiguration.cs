@@ -2,7 +2,7 @@ using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
 /// The provisioning configuration, bound from the <c>Bus:Admin</c> section: the connection and credentials of

@@ -1,10 +1,11 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
-/// <summary>The broker calls of a provisioning run over a Confluent.Kafka admin client.</summary>
-internal sealed class KafkaTopicAdmin : ITopicAdmin
+/// <summary>The <see cref="IAdmin"/> over a Confluent.Kafka admin client.</summary>
+internal sealed class Admin : IAdmin
 {
     // The window of each admin round-trip, so a run against a broker that does not answer ends with an error
     // instead of waiting for the client's own, longer, timeouts.
@@ -14,13 +15,13 @@ internal sealed class KafkaTopicAdmin : ITopicAdmin
 
     /// <summary>Builds the admin client.</summary>
     /// <param name="adminClientConfig">The connection of the admin user.</param>
-    public KafkaTopicAdmin(AdminClientConfig adminClientConfig)
+    public Admin(AdminClientConfig adminClientConfig)
     {
         _adminClient = new AdminClientBuilder(adminClientConfig).Build();
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyDictionary<string, int>> Partitions(CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<string, int>> Topics(CancellationToken cancellationToken)
     {
         // the cluster metadata lists every topic that the user can describe, with its partitions.
         Metadata metadata = _adminClient.GetMetadata(_timeout);

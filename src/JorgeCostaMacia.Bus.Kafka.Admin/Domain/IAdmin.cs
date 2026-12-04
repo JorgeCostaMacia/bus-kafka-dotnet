@@ -1,15 +1,19 @@
 using Confluent.Kafka.Admin;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 
-/// <summary>The two broker calls of a provisioning run: read the topics that exist, and create a batch of topics.</summary>
-internal interface ITopicAdmin : IDisposable
+/// <summary>
+/// The Kafka admin client, as the provisioning uses it: read the topics that exist, and create a batch of topics.
+/// The seam that lets the provisioning run over a broker in memory, as <c>IProducer</c> and <c>IConsumer</c> do for
+/// the transport.
+/// </summary>
+internal interface IAdmin : IDisposable
 {
     /// <summary>Reads the topics that the broker has.</summary>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>Each topic that exists, with its partition count.</returns>
     /// <exception cref="Confluent.Kafka.KafkaException">The broker could not be reached.</exception>
-    Task<IReadOnlyDictionary<string, int>> Partitions(CancellationToken cancellationToken);
+    Task<IReadOnlyDictionary<string, int>> Topics(CancellationToken cancellationToken);
 
     /// <summary>Creates a batch of topics.</summary>
     /// <param name="topics">The topics to create.</param>
