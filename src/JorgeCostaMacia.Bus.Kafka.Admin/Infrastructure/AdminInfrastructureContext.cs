@@ -1,47 +1,33 @@
-using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
-/// The entry point of a provisioning program: the console project of a contracts repository calls
-/// <see cref="Provision"/> from its <c>Program.cs</c>, and its CI/CD runs it before the services deploy.
+/// The package's wiring: it reads the arguments and the configuration as a .NET host does, and runs the
+/// <see cref="TopicProvisioner"/> over a Confluent.Kafka <see cref="TopicRepository"/>, writing to the standard output.
 /// </summary>
-public static class KafkaAdmin
+internal static class AdminInfrastructureContext
 {
     private const string DryRunArgument = "--dry-run";
 
-    /// <summary>
-    /// Creates the declared topics that do not exist, leaves the existing ones as they are, writes one line per
-    /// topic and a summary to the standard output, and returns the exit code. The <c>Bus:Admin</c> section is
-    /// read as a .NET host reads its configuration: <c>appsettings.json</c>, then
-    /// <c>appsettings.{DOTNET_ENVIRONMENT}.json</c> (both from the program's folder), then the environment
-    /// variables (<c>Bus__Admin__SaslPassword</c>), then the command-line arguments. With
-    /// <c>--dry-run</c> it reads the existing topics and reports what it would create, without creating any.
-    /// The <c>.error</c> and <c>.fault</c> park topics are never created: they are born on the first park.
-    /// </summary>
+    /// <summary>Runs one provisioning over the program's arguments and configuration.</summary>
     /// <param name="args">The program's arguments: <c>--dry-run</c> and configuration overrides.</param>
-    /// <param name="admin">Declares the topics to create, with their partition counts.</param>
+    /// <param name="topics">Declares the topics to create, with their partition counts.</param>
     /// <param name="cancellationToken">A token to cancel the run.</param>
-    /// <returns><c>0</c> when every declared topic was created or existed; <c>1</c> on a configuration or
-    /// declaration error, an unreachable broker or a topic that could not be created.</returns>
-    public static Task<int> Provision(
+    /// <returns>The exit code of the run.</returns>
+    internal static Task<int> ProvisionTopics(
         string[] args,
-        Action<AdminConfigurator> admin,
-        CancellationToken cancellationToken = default
+        Action<TopicConfigurator> topics,
+        CancellationToken cancellationToken
     )
     {
         (bool dryRun, string[] configurationArguments) = ReadArguments(args);
         IConfiguration configuration = BuildConfiguration(configurationArguments, AppContext.BaseDirectory);
+        TopicProvisioner provisioner = new TopicProvisioner(adminClientConfig => new TopicRepository(adminClientConfig), Console.Out);
 
-        return TopicProvisioner.Provision(
-            configuration,
-            dryRun,
-            admin,
-            adminClientConfig => new KafkaTopicAdmin(adminClientConfig),
-            Console.Out,
-            cancellationToken);
+        return provisioner.Provision(configuration, dryRun, topics, cancellationToken);
     }
 
     /// <summary>Takes <c>--dry-run</c> out of the arguments, so the command-line source reads only configuration.</summary>

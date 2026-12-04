@@ -1,10 +1,11 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
-/// <summary>The broker calls of a provisioning run over a Confluent.Kafka admin client.</summary>
-internal sealed class KafkaTopicAdmin : ITopicAdmin
+/// <summary>The <see cref="ITopicRepository"/> over a Confluent.Kafka admin client.</summary>
+internal sealed class TopicRepository : ITopicRepository
 {
     // The window of each admin round-trip, so a run against a broker that does not answer ends with an error
     // instead of waiting for the client's own, longer, timeouts.
@@ -14,34 +15,45 @@ internal sealed class KafkaTopicAdmin : ITopicAdmin
 
     /// <summary>Builds the admin client.</summary>
     /// <param name="adminClientConfig">The connection of the admin user.</param>
-    public KafkaTopicAdmin(AdminClientConfig adminClientConfig)
+    public TopicRepository(AdminClientConfig adminClientConfig)
     {
         _adminClient = new AdminClientBuilder(adminClientConfig).Build();
     }
 
     /// <inheritdoc />
-    public Task<IReadOnlyDictionary<string, int>> Partitions(CancellationToken cancellationToken)
+    public Task<IReadOnlyList<Topic>> Topics(CancellationToken cancellationToken)
     {
         // the cluster metadata lists every topic that the user can describe, with its partitions.
         Metadata metadata = _adminClient.GetMetadata(_timeout);
 
-        IReadOnlyDictionary<string, int> topics = metadata.Topics
+        IReadOnlyList<Topic> topics = metadata.Topics
             .Where(topic => !topic.Error.IsError)
-            .ToDictionary(topic => topic.Topic, topic => topic.Partitions.Count);
+            .Select(topic => new Topic(topic.Topic, topic.Partitions.Count))
+            .ToList();
 
         return Task.FromResult(topics);
     }
 
     /// <inheritdoc />
     public async Task<IReadOnlyList<CreateTopicReport>> Create(
-        IReadOnlyList<TopicSpecification> topics,
+        IReadOnlyList<Topic> topics,
         CancellationToken cancellationToken
     )
     {
+        List<TopicSpecification> specifications = topics
+            .Select(topic => new TopicSpecification()
+            {
+                Name = topic.Name,
+                NumPartitions = topic.Partitions,
+                // the replication factor is always the broker's default.
+                ReplicationFactor = -1
+            })
+            .ToList();
+
         try
         {
             await _adminClient.CreateTopicsAsync(
-                topics,
+                specifications,
                 new CreateTopicsOptions() { RequestTimeout = _timeout, OperationTimeout = _timeout });
 
             return topics

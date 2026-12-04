@@ -53,6 +53,8 @@ tools/Shop.Contracts.Kafka.Admin/
 Each context declares its topics with the routes of its contracts and the partitions of each topic. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike; `partitions` `-1`, the default, takes the broker's default count, and the replication factor is always the broker's. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
 
 ```csharp
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
+
 namespace Shop.Contracts.Kafka.Admin.Contexts;
 
 public static class OrdersContext
@@ -60,7 +62,7 @@ public static class OrdersContext
     private const int EventPartitions = 4;
     private const int CommandPartitions = 4;
 
-    public static AdminConfigurator MapOrdersContext(this AdminConfigurator admin) => admin
+    public static TopicConfigurator MapOrdersContext(this TopicConfigurator topics) => topics
         .AddEvent<OrderPlaced>(OrdersBusPresentationContext.OrderPlacedEventRoute, EventPartitions)
         .AddCommand<PlaceOrder>(OrdersBusPresentationContext.PlaceOrderCommandRoute, CommandPartitions);
 }
@@ -70,12 +72,12 @@ public static class OrdersContext
 using JorgeCostaMacia.Bus.Kafka.Admin;
 using Shop.Contracts.Kafka.Admin.Contexts;
 
-return await KafkaAdmin.Provision(args, admin => admin
+return await AdminContext.ProvisionTopics(args, topics => topics
     .MapOrdersContext()
     .MapPaymentsContext());
 ```
 
-`KafkaAdmin.Provision` creates each declared topic that does not exist and leaves the existing ones as they are. It writes one line per topic and a summary to the standard output, and returns the exit code:
+`AdminContext.ProvisionTopics` creates each declared topic that does not exist and leaves the existing ones as they are. It writes one line per topic and a summary to the standard output, and returns the exit code:
 
 ```text
 created shop.v1.orders.place.command (4 partitions)

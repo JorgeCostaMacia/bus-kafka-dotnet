@@ -1,43 +1,55 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
 /// One provisioning run: collect the declared topics, bind the connection, read the topics that exist, create
 /// the missing ones in batches, and write one line per topic and a summary. Returns the exit code.
 /// </summary>
-internal static class TopicProvisioner
+internal sealed class TopicProvisioner
 {
+    private readonly Func<AdminClientConfig, ITopicRepository> _connect;
+    private readonly TextWriter _output;
+
+    /// <summary>Builds the worker.</summary>
+    /// <param name="connect">Builds the admin calls over the admin connection.</param>
+    /// <param name="output">Where the lines go.</param>
+    public TopicProvisioner(
+        Func<AdminClientConfig, ITopicRepository> connect,
+        TextWriter output
+    )
+    {
+        _connect = connect;
+        _output = output;
+    }
+
     /// <summary>Runs the provisioning.</summary>
     /// <param name="configuration">The configuration that holds the <c>Bus:Admin</c> section.</param>
     /// <param name="dryRun">Whether to report what the run would do, without creating a topic.</param>
-    /// <param name="admin">The program's map of the topics to create.</param>
-    /// <param name="connect">Builds the broker calls over the admin connection.</param>
-    /// <param name="output">Where the lines go.</param>
+    /// <param name="topics">The program's map of the topics to create.</param>
     /// <param name="cancellationToken">A token to cancel the run.</param>
     /// <returns><c>0</c> when every topic was created or existed; <c>1</c> on any error.</returns>
-    public static async Task<int> Provision(
+    public async Task<int> Provision(
         IConfiguration configuration,
         bool dryRun,
-        Action<AdminConfigurator> admin,
-        Func<AdminClientConfig, ITopicAdmin> connect,
-        TextWriter output,
+        Action<TopicConfigurator> topics,
         CancellationToken cancellationToken
     )
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
         AdminConfiguration adminConfiguration;
 
         try
         {
-            admin(configurator);
+            topics(configurator);
             adminConfiguration = AdminConfiguration.Bind(configuration);
         }
         catch (InvalidOperationException exception)
         {
-            await output.WriteLineAsync($"failed: {exception.Message}");
+            await _output.WriteLineAsync($"failed: {exception.Message}");
 
             return 1;
         }
@@ -46,50 +58,50 @@ internal static class TopicProvisioner
 
         if (configurator.Topics.Count > 0)
         {
-            using ITopicAdmin topicAdmin = connect(adminConfiguration.AdminClientConfig);
+            using ITopicRepository repository = _connect(adminConfiguration.AdminClientConfig);
 
             IReadOnlyDictionary<string, int> existing;
 
             try
             {
-                existing = await topicAdmin.Partitions(cancellationToken);
+                existing = (await repository.Topics(cancellationToken))
+                    .ToDictionary(topic => topic.Name, topic => topic.Partitions);
             }
             catch (KafkaException exception)
             {
-                await output.WriteLineAsync($"failed: the broker could not be reached: {exception.Error.Reason}");
+                await _output.WriteLineAsync($"failed: the broker could not be reached: {exception.Error.Reason}");
 
                 return 1;
             }
 
-            List<DeclaredTopic> missing = await ReportExisting(configurator.Topics, existing, output, counts);
+            List<Topic> missing = await ReportExisting(configurator.Topics, existing, counts);
 
             if (dryRun)
             {
-                await ReportWouldCreate(missing, output, counts);
+                await ReportWouldCreate(missing, counts);
             }
             else
             {
-                await Create(topicAdmin, missing, adminConfiguration.ResolvedTopicsBatchSize, output, counts, cancellationToken);
+                await Create(repository, missing, adminConfiguration.ResolvedTopicsBatchSize, counts, cancellationToken);
             }
         }
 
         string created = dryRun ? $"{counts.Created} would be created" : $"{counts.Created} created";
-        await output.WriteLineAsync($"{created}, {counts.Existed} existed, {counts.Failed} failed");
+        await _output.WriteLineAsync($"{created}, {counts.Existed} existed, {counts.Failed} failed");
 
         return counts.Failed == 0 ? 0 : 1;
     }
 
     /// <summary>Writes a line for each declared topic that exists, and returns the ones that do not.</summary>
-    private static async Task<List<DeclaredTopic>> ReportExisting(
-        IReadOnlyList<DeclaredTopic> declared,
+    private async Task<List<Topic>> ReportExisting(
+        IReadOnlyList<Topic> declared,
         IReadOnlyDictionary<string, int> existing,
-        TextWriter output,
         Counts counts
     )
     {
-        List<DeclaredTopic> missing = new List<DeclaredTopic>();
+        List<Topic> missing = new List<Topic>();
 
-        foreach (DeclaredTopic topic in declared)
+        foreach (Topic topic in declared)
         {
             if (!existing.TryGetValue(topic.Name, out int partitions))
             {
@@ -106,54 +118,42 @@ internal static class TopicProvisioner
                 ? $", declared {topic.Partitions}"
                 : string.Empty;
 
-            await output.WriteLineAsync($"exists {topic.Name} ({Describe(partitions)}{warning})");
+            await _output.WriteLineAsync($"exists {topic.Name} ({Describe(partitions)}{warning})");
         }
 
         return missing;
     }
 
     /// <summary>Writes the line of each topic that a real run would create.</summary>
-    private static async Task ReportWouldCreate(
-        List<DeclaredTopic> missing,
-        TextWriter output,
+    private async Task ReportWouldCreate(
+        List<Topic> missing,
         Counts counts
     )
     {
-        foreach (DeclaredTopic topic in missing)
+        foreach (Topic topic in missing)
         {
             counts.Created++;
 
-            await output.WriteLineAsync($"would create {topic.Name} ({Describe(topic.Partitions)})");
+            await _output.WriteLineAsync($"would create {topic.Name} ({Describe(topic.Partitions)})");
         }
     }
 
     /// <summary>Creates the missing topics in batches and writes a line for each.</summary>
-    private static async Task Create(
-        ITopicAdmin topicAdmin,
-        List<DeclaredTopic> missing,
+    private async Task Create(
+        ITopicRepository repository,
+        List<Topic> missing,
         int batchSize,
-        TextWriter output,
         Counts counts,
         CancellationToken cancellationToken
     )
     {
-        foreach (DeclaredTopic[] batch in missing.Chunk(batchSize))
+        foreach (Topic[] batch in missing.Chunk(batchSize))
         {
-            List<TopicSpecification> specifications = batch
-                .Select(topic => new TopicSpecification()
-                {
-                    Name = topic.Name,
-                    NumPartitions = topic.Partitions,
-                    // the replication factor is always the broker's default.
-                    ReplicationFactor = -1
-                })
-                .ToList();
-
             IReadOnlyList<CreateTopicReport> reports;
 
             try
             {
-                reports = await topicAdmin.Create(specifications, cancellationToken);
+                reports = await repository.Create(batch, cancellationToken);
             }
             catch (KafkaException exception)
             {
@@ -162,39 +162,38 @@ internal static class TopicProvisioner
                     .ToList();
             }
 
-            foreach (DeclaredTopic topic in batch)
+            foreach (Topic topic in batch)
             {
                 Error error = reports.FirstOrDefault(report => report.Topic == topic.Name)?.Error
                     ?? new Error(ErrorCode.NoError);
 
-                await ReportCreated(topic, error, output, counts);
+                await ReportCreated(topic, error, counts);
             }
         }
     }
 
     /// <summary>Writes the line of one topic of a create request.</summary>
-    private static async Task ReportCreated(
-        DeclaredTopic topic,
+    private async Task ReportCreated(
+        Topic topic,
         Error error,
-        TextWriter output,
         Counts counts
     )
     {
         if (!error.IsError)
         {
             counts.Created++;
-            await output.WriteLineAsync($"created {topic.Name} ({Describe(topic.Partitions)})");
+            await _output.WriteLineAsync($"created {topic.Name} ({Describe(topic.Partitions)})");
         }
         else if (error.Code == ErrorCode.TopicAlreadyExists)
         {
             // another run created it between the read and the create.
             counts.Existed++;
-            await output.WriteLineAsync($"exists {topic.Name}");
+            await _output.WriteLineAsync($"exists {topic.Name}");
         }
         else
         {
             counts.Failed++;
-            await output.WriteLineAsync($"failed {topic.Name}: {error.Reason}");
+            await _output.WriteLineAsync($"failed {topic.Name}: {error.Reason}");
         }
     }
 

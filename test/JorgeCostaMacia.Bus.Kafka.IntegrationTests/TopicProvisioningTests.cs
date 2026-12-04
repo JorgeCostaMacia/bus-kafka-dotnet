@@ -1,11 +1,12 @@
 using JorgeCostaMacia.Bus.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
 /// Topic provisioning against a real broker, through the public entry point that a contracts repository calls:
-/// <see cref="KafkaAdmin.Provision"/> with the connection passed as command-line arguments. Every assertion reads
+/// <see cref="AdminContext.ProvisionTopics"/> with the connection passed as command-line arguments. Every assertion reads
 /// the broker's own metadata, not the lines that the run writes; those lines are pinned by the unit tests.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -27,7 +28,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         string three = Topic();
         string one = Topic();
 
-        int exitCode = await Provision(admin => admin
+        int exitCode = await Provision(topics => topics
             .AddCommand<IntegrationCommand>(three, 3)
             .AddCommand<IntegrationCommand>(one, 1));
 
@@ -44,7 +45,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic));
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic));
 
         Assert.Equal(0, exitCode);
         Assert.Equal(1, Broker.Topics(_fixture.BuildConfiguration())[topic]);
@@ -59,8 +60,8 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 2));
-        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 7));
+        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 2));
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 7));
 
         Assert.Equal(0, exitCode);
         Assert.Equal(2, Broker.Topics(_fixture.BuildConfiguration())[topic]);
@@ -76,7 +77,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         string valid = Topic();
         string invalid = Topic();
 
-        int exitCode = await Provision(admin => admin
+        int exitCode = await Provision(topics => topics
             .AddCommand<IntegrationCommand>(valid, 1)
             .AddCommand<IntegrationCommand>(invalid, 0));
 
@@ -93,7 +94,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        int exitCode = await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 1), "--dry-run");
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1), "--dry-run");
 
         Assert.Equal(0, exitCode);
         Assert.False(Broker.Topics(_fixture.BuildConfiguration()).ContainsKey(topic));
@@ -108,7 +109,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        await Provision(admin => admin.AddCommand<IntegrationCommand>(topic, 1));
+        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -122,7 +123,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     /// <param name="extra">More arguments, such as <c>--dry-run</c>.</param>
     /// <returns>The exit code of the run.</returns>
     private Task<int> Provision(
-        Action<AdminConfigurator> admin,
+        Action<TopicConfigurator> topics,
         params string[] extra
     )
     {
@@ -134,7 +135,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             "--Bus:Admin:SaslPassword=test"
         };
 
-        return KafkaAdmin.Provision(connection.Concat(extra).ToArray(), admin, TestContext.Current.CancellationToken);
+        return AdminContext.ProvisionTopics(connection.Concat(extra).ToArray(), topics, TestContext.Current.CancellationToken);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

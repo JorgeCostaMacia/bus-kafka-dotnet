@@ -1,43 +1,46 @@
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure.Topics;
 
-public sealed class AdminConfiguratorTests
+public sealed class TopicConfiguratorTests
 {
     [Fact]
     public void AddCommand_WithAPartitionCount_RecordsItForTheTopic()
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
 
         configurator.AddCommand<TestCommand>("orders", 5);
 
-        Assert.Equal(new DeclaredTopic("orders", 5), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders", 5), Assert.Single(configurator.Topics));
     }
 
     [Fact]
     public void AddEvent_WithAPartitionCount_RecordsItForTheTopic()
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
 
         configurator.AddEvent<TestEvent>("orders.created", 3);
 
-        Assert.Equal(new DeclaredTopic("orders.created", 3), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders.created", 3), Assert.Single(configurator.Topics));
     }
 
     [Fact]
     public void AddCommand_WithoutPartitions_DefersToTheBrokerDefault()
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
 
         configurator.AddCommand<TestCommand>("orders");
 
-        Assert.Equal(new DeclaredTopic("orders", -1), Assert.Single(configurator.Topics));
+        Assert.Equal(new Topic("orders", -1), Assert.Single(configurator.Topics));
     }
 
     [Fact]
     public void AddEvent_OnATopicAlreadyDeclared_Throws()
     {
-        AdminConfigurator configurator = new AdminConfigurator();
+        TopicConfigurator configurator = new TopicConfigurator();
 
         configurator.AddCommand<TestCommand>("orders");
 

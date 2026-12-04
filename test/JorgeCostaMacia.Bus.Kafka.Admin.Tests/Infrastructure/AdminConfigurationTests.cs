@@ -1,7 +1,8 @@
 using Confluent.Kafka;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
 
 public sealed class AdminConfigurationTests
 {

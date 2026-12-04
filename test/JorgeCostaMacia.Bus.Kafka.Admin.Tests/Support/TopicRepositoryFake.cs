@@ -1,6 +1,6 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
-using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 
@@ -8,7 +8,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 /// A broker in memory: it knows some topics with their partition counts, rejects the topics it is told to
 /// reject, and records every create request, so a test can read what the provisioning asked for.
 /// </summary>
-internal sealed class TopicAdminFake : ITopicAdmin
+internal sealed class TopicRepositoryFake : ITopicRepository
 {
     private readonly Dictionary<string, int> _topics;
     private readonly Dictionary<string, string> _rejected;
@@ -18,7 +18,7 @@ internal sealed class TopicAdminFake : ITopicAdmin
     /// <param name="topics">The topics that exist, with their partition counts.</param>
     /// <param name="rejected">The topics that a create request rejects, with the broker's reason.</param>
     /// <param name="unreachable">Whether every request fails as if no broker answered.</param>
-    public TopicAdminFake(
+    public TopicRepositoryFake(
         IReadOnlyDictionary<string, int>? topics = null,
         IReadOnlyDictionary<string, string>? rejected = null,
         bool unreachable = false
@@ -30,7 +30,7 @@ internal sealed class TopicAdminFake : ITopicAdmin
     }
 
     /// <summary>The topics of each create request, in the order of the requests.</summary>
-    public List<IReadOnlyList<TopicSpecification>> CreateRequests { get; } = new List<IReadOnlyList<TopicSpecification>>();
+    public List<IReadOnlyList<Topic>> CreateRequests { get; } = new List<IReadOnlyList<Topic>>();
 
     /// <summary>The topics that the broker has now, with their partition counts.</summary>
     public IReadOnlyDictionary<string, int> Topics => _topics;
@@ -39,19 +39,20 @@ internal sealed class TopicAdminFake : ITopicAdmin
     public bool Disposed { get; private set; }
 
     /// <inheritdoc />
-    public Task<IReadOnlyDictionary<string, int>> Partitions(CancellationToken cancellationToken)
+    Task<IReadOnlyList<Topic>> ITopicRepository.Topics(CancellationToken cancellationToken)
     {
         if (_unreachable)
         {
             throw new KafkaException(new Error(ErrorCode.Local_Transport, "Broker transport failure"));
         }
 
-        return Task.FromResult<IReadOnlyDictionary<string, int>>(new Dictionary<string, int>(_topics));
+        return Task.FromResult<IReadOnlyList<Topic>>(
+            _topics.Select(topic => new Topic(topic.Key, topic.Value)).ToList());
     }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<CreateTopicReport>> Create(
-        IReadOnlyList<TopicSpecification> topics,
+        IReadOnlyList<Topic> topics,
         CancellationToken cancellationToken
     )
     {
@@ -59,7 +60,7 @@ internal sealed class TopicAdminFake : ITopicAdmin
 
         List<CreateTopicReport> reports = new List<CreateTopicReport>();
 
-        foreach (TopicSpecification topic in topics)
+        foreach (Topic topic in topics)
         {
             if (_rejected.TryGetValue(topic.Name, out string? reason))
             {
@@ -68,7 +69,7 @@ internal sealed class TopicAdminFake : ITopicAdmin
                 continue;
             }
 
-            _topics[topic.Name] = topic.NumPartitions;
+            _topics[topic.Name] = topic.Partitions;
             reports.Add(new CreateTopicReport() { Topic = topic.Name, Error = new Error(ErrorCode.NoError) });
         }
 
