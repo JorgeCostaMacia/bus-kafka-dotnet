@@ -15,8 +15,8 @@ public interface IRetryScheduler
 {
     /// <summary>Parks a delivery to be produced back to its topic at the given time.</summary>
     /// <param name="topic">The original Kafka topic to produce back to.</param>
-    /// <param name="groupId">The failing consumer group id — carried for traceability (e.g. the parked retry's
-    /// description).</param>
+    /// <param name="groupId">The failing consumer group id: part of the retry's identity, so the subscriber groups
+    /// of one event that fail the same delivery each keep their own retry, and carried for traceability.</param>
     /// <param name="body">The raw message body.</param>
     /// <param name="headers">The envelope to travel with the retry — retry count and targeting already stamped.</param>
     /// <param name="scheduledAt">The UTC time to produce the retry at.</param>

@@ -1,6 +1,6 @@
 # JorgeCostaMacia.Bus.Kafka.HealthChecks
 
-**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core health endpoints (liveness/readiness). The check reads a reachability state that the transport already feeds — the client's *all brokers down* signal flips it down, any successful produce or consumed delivery flips it back up. While the state is down, each check also asks the cluster for its brokers, over the producer's connection with a 5-second timeout, so the check recovers without traffic too. A **separate package** so the transport stays free of the HealthChecks dependency.
+**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core readiness endpoints. The check reads a reachability state that the transport already feeds — the client's *all brokers down* signal flips it down, any successful produce or consumed delivery flips it back up. While the state is down, each check also asks the cluster for its brokers, over the producer's connection with a 5-second timeout, so the check recovers without traffic too. A **separate package** so the transport stays free of the HealthChecks dependency.
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)
@@ -17,7 +17,7 @@ dotnet add package JorgeCostaMacia.Bus.Kafka.HealthChecks
 
 ## Usage
 
-One `AddKafkaBus` call plugs the check onto the standard health-check pipeline — after `AddBusContext`, which registers the reachability tracker the check reads. Tag it (typically `"ready"`) to pick which health endpoints run it.
+One `AddKafkaBus` call plugs the check onto the standard health-check pipeline — after `AddBusContext`, which registers the reachability tracker the check reads. Tag it (typically `"ready"`) to pick which health endpoints run it. Use it for readiness, not for liveness: the client reconnects on its own, and a liveness probe would restart every instance during a broker outage.
 
 ```csharp
 services.AddBusContext(configuration,
@@ -45,7 +45,7 @@ Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMaci
 
 ## About
 
-`JorgeCostaMacia.Bus.Kafka.HealthChecks` is part of **[bus-kafka-dotnet](https://github.com/JorgeCostaMacia/bus-kafka-dotnet)** — the Kafka transport of [JorgeCostaMacia.Bus](https://github.com/JorgeCostaMacia/bus-dotnet) over Confluent.Kafka, with its Quartz-backed delayed retry and health checks; it releases on its own, so a patch here republishes neither the contracts nor the other transport.
+`JorgeCostaMacia.Bus.Kafka.HealthChecks` is part of **[bus-kafka-dotnet](https://github.com/JorgeCostaMacia/bus-kafka-dotnet)** — the Kafka transport of [JorgeCostaMacia.Bus](https://github.com/JorgeCostaMacia/bus-dotnet) over Confluent.Kafka, with its Quartz-backed delayed retry, health checks and topic provisioning; it releases on its own, so a patch here republishes neither the contracts nor the other transport.
 
 - **Repository:** [github.com/JorgeCostaMacia/bus-kafka-dotnet](https://github.com/JorgeCostaMacia/bus-kafka-dotnet)
 - **Issues & requests:** [open an issue](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/issues)
