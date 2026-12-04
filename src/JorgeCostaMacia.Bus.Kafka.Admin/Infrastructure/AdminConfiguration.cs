@@ -10,7 +10,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 /// so the permission to create topics lives only on the admin user. Unset security settings fall back to the
 /// producer defaults when it composes the <see cref="AdminClientConfig"/>.
 /// </summary>
-public sealed record AdminConfiguration
+internal sealed record AdminConfiguration
 {
     private const string AdminSection = "Bus:Admin";
 

@@ -29,8 +29,8 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         string one = Topic();
 
         int exitCode = await Provision(topics => topics
-            .AddCommand<IntegrationCommand>(three, 3)
-            .AddCommand<IntegrationCommand>(one, 1));
+            .AddCommand<IntegrationCommand>(three, 3, park: false)
+            .AddCommand<IntegrationCommand>(one, 1, park: false));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -45,7 +45,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic));
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, -1, park: false));
 
         Assert.Equal(0, exitCode);
         Assert.Equal(1, Broker.Topics(_fixture.BuildConfiguration())[topic]);
@@ -60,26 +60,26 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 2));
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 7));
+        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 2, park: false));
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 7, park: false));
 
         Assert.Equal(0, exitCode);
         Assert.Equal(2, Broker.Topics(_fixture.BuildConfiguration())[topic]);
     }
 
     /// <summary>
-    /// A topic that the broker rejects (0 partitions) fails the run, and the other topic of the same batch is still
-    /// created.
+    /// A topic that the broker rejects (a name with a character that Kafka does not allow) fails the run, and the
+    /// other topic of the same batch is still created.
     /// </summary>
     [Fact]
     public async Task Provision_ATopicTheBrokerRejects_ReportsItAndReturns1()
     {
         string valid = Topic();
-        string invalid = Topic();
+        string invalid = Topic() + "!";
 
         int exitCode = await Provision(topics => topics
-            .AddCommand<IntegrationCommand>(valid, 1)
-            .AddCommand<IntegrationCommand>(invalid, 0));
+            .AddCommand<IntegrationCommand>(valid, 1, park: false)
+            .AddCommand<IntegrationCommand>(invalid, 1, park: false));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -88,28 +88,29 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         Assert.False(topics.ContainsKey(invalid));
     }
 
-    /// <summary>A dry run reads the broker and creates nothing.</summary>
+    /// <summary>A topic declared with <c>park</c> gets its <c>.error</c> and <c>.fault</c> park topics too.</summary>
     [Fact]
-    public async Task Provision_DryRun_CreatesNothing()
+    public async Task Provision_ATopicWithPark_CreatesItsParkTopics()
     {
         string topic = Topic();
 
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1), "--dry-run");
+        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 3, park: true));
+
+        IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
         Assert.Equal(0, exitCode);
-        Assert.False(Broker.Topics(_fixture.BuildConfiguration()).ContainsKey(topic));
+        Assert.Equal(3, topics[topic]);
+        Assert.Equal(1, topics[$"{topic}.error"]);
+        Assert.Equal(1, topics[$"{topic}.fault"]);
     }
 
-    /// <summary>
-    /// The derived park topics are not provisioned. They are born on the first park, which is what makes their
-    /// existence a signal that something failed; creating them in advance would erase that.
-    /// </summary>
+    /// <summary>A topic declared without <c>park</c> gets no park topics.</summary>
     [Fact]
-    public async Task Provision_ADeclaredTopic_DoesNotCreateItsParkTopics()
+    public async Task Provision_ATopicWithoutPark_DoesNotCreateItsParkTopics()
     {
         string topic = Topic();
 
-        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1));
+        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1, park: false));
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -119,13 +120,9 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>Runs the public entry point against the container, with its connection as command-line arguments.</summary>
-    /// <param name="admin">The topic declarations.</param>
-    /// <param name="extra">More arguments, such as <c>--dry-run</c>.</param>
+    /// <param name="topics">The topic declarations.</param>
     /// <returns>The exit code of the run.</returns>
-    private Task<int> Provision(
-        Action<TopicConfigurator> topics,
-        params string[] extra
-    )
+    private Task<int> Provision(Action<TopicConfigurator> topics)
     {
         string[] connection = new string[]
         {
@@ -135,7 +132,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             "--Bus:Admin:SaslPassword=test"
         };
 
-        return AdminContext.ProvisionTopics(connection.Concat(extra).ToArray(), topics, TestContext.Current.CancellationToken);
+        return AdminContext.ProvisionTopics(connection, topics);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

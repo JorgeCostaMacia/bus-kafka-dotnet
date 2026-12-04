@@ -20,8 +20,8 @@ public sealed class TopicProvisionerTests
     public async Task Provision_ATopicDeclaredTwice_Returns1AndSendsNoRequest()
     {
         Run run = await Provision(topics => topics
-            .AddCommand<TestCommand>(Place, 4)
-            .AddCommand<TestCommand>(Place, 4));
+            .AddCommand<TestCommand>(Place, 4, park: false)
+            .AddCommand<TestCommand>(Place, 4, park: false));
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains(Place, run.Output);
@@ -37,7 +37,7 @@ public sealed class TopicProvisionerTests
         Dictionary<string, string?> values = Values();
         values.Remove(key);
 
-        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), configuration: values);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), configuration: values);
 
         Assert.Equal(1, run.ExitCode);
         Assert.Contains(key, run.Output);
@@ -47,7 +47,7 @@ public sealed class TopicProvisionerTests
     [Fact]
     public async Task Provision_AMissingTopic_CreatesItAndWritesTheCreatedLine()
     {
-        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4));
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false));
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(4, run.Broker.Topics[Place]);
@@ -60,7 +60,7 @@ public sealed class TopicProvisionerTests
     {
         TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Place] = 4 });
 
-        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Contains($"exists {Place} (4 partitions)", run.Lines);
@@ -72,7 +72,7 @@ public sealed class TopicProvisionerTests
     {
         TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Place] = 8 });
 
-        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(8, broker.Topics[Place]);
@@ -85,7 +85,7 @@ public sealed class TopicProvisionerTests
     {
         TopicRepositoryFake broker = new TopicRepositoryFake(topics: new Dictionary<string, int>() { [Placed] = 8 });
 
-        Run run = await Provision(topics => topics.AddEvent<TestEvent>(Placed), broker);
+        Run run = await Provision(topics => topics.AddEvent<TestEvent>(Placed, -1, park: false), broker);
 
         Assert.Contains($"exists {Placed} (8 partitions)", run.Lines);
     }
@@ -100,7 +100,7 @@ public sealed class TopicProvisionerTests
             {
                 for (int index = 0; index < 60; index++)
                 {
-                    topics.AddCommand<TestCommand>($"shop.v1.topic-{index}.command", 1);
+                    topics.AddCommand<TestCommand>($"shop.v1.topic-{index}.command", 1, park: false);
                 }
             },
             broker,
@@ -117,8 +117,8 @@ public sealed class TopicProvisionerTests
 
         await Provision(
             topics => topics
-                .AddCommand<TestCommand>(Place, 1)
-                .AddCommand<TestCommand>(Cancel, 1),
+                .AddCommand<TestCommand>(Place, 1, park: false)
+                .AddCommand<TestCommand>(Cancel, 1, park: false),
             broker,
             Values(("Bus:Admin:TopicsBatchSize", "0")));
 
@@ -133,9 +133,9 @@ public sealed class TopicProvisionerTests
 
         Run run = await Provision(
             topics => topics
-                .AddCommand<TestCommand>(Place, 4)
-                .AddCommand<TestCommand>(Cancel, 4)
-                .AddEvent<TestEvent>(Placed, 4),
+                .AddCommand<TestCommand>(Place, 4, park: false)
+                .AddCommand<TestCommand>(Cancel, 4, park: false)
+                .AddEvent<TestEvent>(Placed, 4, park: false),
             broker);
 
         Assert.Equal(1, run.ExitCode);
@@ -148,7 +148,7 @@ public sealed class TopicProvisionerTests
     public async Task Provision_AnUnreachableBroker_Returns1()
     {
         Run run = await Provision(
-            topics => topics.AddCommand<TestCommand>(Place, 4),
+            topics => topics.AddCommand<TestCommand>(Place, 4, park: false),
             new TopicRepositoryFake(unreachable: true));
 
         Assert.Equal(1, run.ExitCode);
@@ -167,10 +167,10 @@ public sealed class TopicProvisionerTests
             {
                 foreach (string topic in existing.Keys)
                 {
-                    topics.AddEvent<TestEvent>(topic, 4);
+                    topics.AddEvent<TestEvent>(topic, 4, park: false);
                 }
 
-                topics.AddCommand<TestCommand>(Place, 4).AddCommand<TestCommand>(Cancel, 4);
+                topics.AddCommand<TestCommand>(Place, 4, park: false).AddCommand<TestCommand>(Cancel, 4, park: false);
             },
             broker);
 
@@ -178,16 +178,71 @@ public sealed class TopicProvisionerTests
     }
 
     [Fact]
-    public async Task Provision_DryRun_CreatesNothingAndWritesWouldCreate()
+    public async Task Provision_ATopicWithPark_CreatesItAndItsParkTopics()
     {
         TopicRepositoryFake broker = new TopicRepositoryFake();
 
-        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4), broker, dryRun: true);
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: true), broker);
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Empty(broker.CreateRequests);
-        Assert.Contains($"would create {Place} (4 partitions)", run.Lines);
-        Assert.Equal("1 would be created, 0 existed, 0 failed", run.Lines[^1]);
+        Assert.Equal(4, broker.Topics[Place]);
+        Assert.Equal(-1, broker.Topics[Place + ".error"]);
+        Assert.Equal(-1, broker.Topics[Place + ".fault"]);
+        Assert.Equal("3 created, 0 existed, 0 failed", run.Lines[^1]);
+    }
+
+    [Fact]
+    public async Task Provision_APartitionCountOutOfRange_Returns1AndSendsNoRequest()
+    {
+        // the client would reject the whole batch, the valid topics with it: the map fails before the run connects.
+        Run run = await Provision(topics => topics
+            .AddCommand<TestCommand>(Place, 4, park: false)
+            .AddCommand<TestCommand>(Cancel, -2, park: false));
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal($"failed: '{Cancel}' declares -2 partitions; use -1 or 1 to 100000.", Assert.Single(run.Lines));
+        Assert.False(run.Connected);
+    }
+
+    [Fact]
+    public async Task Provision_AMapThatThrows_Returns1WithItsMessage()
+    {
+        // any failure of the program's own map is one line and exit code 1, not an unhandled exception.
+        Run run = await Provision(_ => throw new ArgumentException("bad map"));
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("failed: bad map", Assert.Single(run.Lines));
+        Assert.False(run.Connected);
+    }
+
+    [Fact]
+    public async Task Provision_AClientThatCannotBeBuilt_Returns1()
+    {
+        StringWriter output = new StringWriter();
+        TopicProvisioner provisioner = new TopicProvisioner(
+            _ => throw new ArgumentException("Invalid value for configuration property"),
+            output);
+
+        int exitCode = await provisioner.Provision(
+            new ConfigurationBuilder().AddInMemoryCollection(Values()).Build(),
+            topics => topics.AddCommand<TestCommand>(Place, 4, park: false));
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(
+            "failed: the admin client could not be built: Invalid value for configuration property",
+            output.ToString().TrimEnd());
+    }
+
+    [Fact]
+    public async Task Provision_RejectedCredentials_Returns1AndSaysSo()
+    {
+        TopicRepositoryFake broker = new TopicRepositoryFake(credentialsRejected: true);
+
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("failed: the broker rejected the credentials: SASL authentication error", Assert.Single(run.Lines));
+        Assert.True(broker.Disposed);
     }
 
     private static Dictionary<string, string?> Values(params (string Key, string Value)[] extra)
@@ -210,15 +265,14 @@ public sealed class TopicProvisionerTests
     private static async Task<Run> Provision(
         Action<TopicConfigurator> topics,
         TopicRepositoryFake? broker = null,
-        Dictionary<string, string?>? configuration = null,
-        bool dryRun = false
+        Dictionary<string, string?>? configuration = null
     )
     {
         TopicRepositoryFake fake = broker ?? new TopicRepositoryFake();
         bool connected = false;
         StringWriter output = new StringWriter();
 
-        TopicProvisioner worker = new TopicProvisioner(
+        TopicProvisioner provisioner = new TopicProvisioner(
             _ =>
             {
                 connected = true;
@@ -227,11 +281,9 @@ public sealed class TopicProvisionerTests
             },
             output);
 
-        int exitCode = await worker.Provision(
+        int exitCode = await provisioner.Provision(
             new ConfigurationBuilder().AddInMemoryCollection(configuration ?? Values()).Build(),
-            dryRun,
-            topics,
-            TestContext.Current.CancellationToken);
+            topics);
 
         return new Run(exitCode, output.ToString(), fake, connected);
     }

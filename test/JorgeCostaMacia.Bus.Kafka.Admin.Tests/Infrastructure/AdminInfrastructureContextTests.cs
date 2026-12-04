@@ -1,4 +1,5 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
+using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 using Microsoft.Extensions.Configuration;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
@@ -35,12 +36,28 @@ public sealed class AdminInfrastructureContextTests
     }
 
     [Fact]
-    public void ReadArguments_TheDryRunArgument_IsTakenOutOfTheConfigurationArguments()
+    public async Task ProvisionTopics_AMalformedAppsettings_FailsWithOneLineAndExitCode1()
     {
-        (bool dryRun, string[] configurationArguments) = AdminInfrastructureContext.ReadArguments(
-            new string[] { "--dry-run", "--Bus:Admin:SaslUsername=admin" });
+        // a broken file must end the run as every other failure does, not with an unhandled exception.
+        string contentRoot = Directory.CreateTempSubdirectory("kafka-admin-").FullName;
+        StringWriter output = new StringWriter();
 
-        Assert.True(dryRun);
-        Assert.Equal(new string[] { "--Bus:Admin:SaslUsername=admin" }, configurationArguments);
+        try
+        {
+            File.WriteAllText(Path.Combine(contentRoot, "appsettings.json"), "{ not json");
+
+            int exitCode = await AdminInfrastructureContext.ProvisionTopics(
+                Array.Empty<string>(),
+                contentRoot,
+                output,
+                topics => topics.AddCommand<TestCommand>("orders", 3, park: false));
+
+            Assert.Equal(1, exitCode);
+            Assert.StartsWith("failed: the configuration could not be read: ", output.ToString());
+        }
+        finally
+        {
+            Directory.Delete(contentRoot, recursive: true);
+        }
     }
 }
