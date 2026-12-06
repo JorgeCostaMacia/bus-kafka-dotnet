@@ -29,8 +29,10 @@ namespace JorgeCostaMacia.Bus.Kafka.Retry.Quartz.Infrastructure;
 /// targeted to it.
 /// </para>
 /// <para>
-/// The trigger takes <see cref="RetryPolicy.None"/>, so a retry policy that the application sets as
-/// the scheduler's default never adds fires to the ladder above.
+/// A fire missed while the scheduler was down runs at once, with the repetitions it still had: the
+/// trigger states its misfire instruction (<c>NowWithExistingCount</c>), so the scheduler's default
+/// misfire handling does not decide it. The trigger takes <see cref="RetryPolicy.None"/>, so a retry
+/// policy that the application sets as the scheduler's default never adds fires to the ladder above.
 /// </para>
 /// </remarks>
 internal sealed class RetryScheduler : IRetryScheduler
@@ -79,11 +81,12 @@ internal sealed class RetryScheduler : IRetryScheduler
             .WithIdentity(identity, topic)
             .WithDescription(groupId)
             .StartAt(new DateTimeOffset(DateTime.SpecifyKind(scheduledAt, DateTimeKind.Utc)))
-            // Misfire left to Quartz's default (smart policy): for a finite-repeat simple trigger it
-            // reschedules now with the existing repeat count, so a fire missed while the scheduler was
-            // down (e.g. a maintenance window) runs on recovery instead of being skipped — no delivery
-            // silently dropped. Left implicit on purpose; stated here so it reads as a choice, not an oversight.
-            .WithSimpleSchedule(schedule => schedule.WithInterval(_interval).WithRepeatCount(Attempts))
+            // a fire missed while the scheduler was down (e.g. a maintenance window) runs on recovery with
+            // the repetitions it still had, instead of being skipped — no delivery silently dropped.
+            .WithSimpleSchedule(schedule => schedule
+                .WithInterval(_interval)
+                .WithRepeatCount(Attempts)
+                .WithMisfireInstruction(SimpleTriggerMisfireInstruction.NowWithExistingCount))
             .WithRetryPolicy(RetryPolicy.None)
             .Build();
 

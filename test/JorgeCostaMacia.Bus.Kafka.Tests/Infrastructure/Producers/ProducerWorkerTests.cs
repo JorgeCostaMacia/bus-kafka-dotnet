@@ -1,3 +1,4 @@
+using JorgeCostaMacia.Bus.Kafka.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -8,7 +9,14 @@ public sealed class ProducerWorkerTests
 {
     private readonly KafkaProducerFake _kafka = new KafkaProducerFake();
 
-    private ProducerWorker Sut() => new ProducerWorker(_kafka, NullLogger<ProducerWorker>.Instance);
+    private readonly Producer _producer;
+
+    public ProducerWorkerTests()
+    {
+        _producer = new Producer(_kafka, new BusHealth(), NullLogger<Producer>.Instance);
+    }
+
+    private ProducerWorker Sut() => new ProducerWorker(_producer, NullLogger<ProducerWorker>.Instance);
 
     [Fact]
     public async Task StopAsync_AHealthyProducer_FlushesIt()
@@ -38,6 +46,17 @@ public sealed class ProducerWorkerTests
         await Sut().StopAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(1, _kafka.Flushes);
+    }
+
+    [Fact]
+    public async Task StopAsync_AfterTheProducerIsDisposed_DoesNotFlush()
+    {
+        // the container disposed the producer first: its dispose already flushed, and the client is gone.
+        _producer.Dispose();
+
+        await Sut().StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, _kafka.Flushes);
     }
 
     [Fact]

@@ -24,6 +24,11 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 /// the framework's error and fault handlers wired in. It reads (never writes) the routing map the
 /// <see cref="Producers.ProducerConfigurator"/> owns to resolve each handler's topic by type. The error
 /// handling is the framework's; the service tunes only the resilience policy here.
+/// <para>
+/// A registration that would collide throws at once: a group id has one consumer, a command has one
+/// handler, and a handler is registered once for its message. An event may have many subscribers,
+/// each in its own group.
+/// </para>
 /// </summary>
 public sealed class ConsumerConfigurator
 {
@@ -33,6 +38,8 @@ public sealed class ConsumerConfigurator
     private readonly IReadOnlyDictionary<Type, string> _messages;
     private readonly ConsumerConfiguration _configuration;
     private readonly HashSet<string> _groupIds = new HashSet<string>(StringComparer.Ordinal);
+    private readonly HashSet<Type> _commands = new HashSet<Type>();
+    private readonly HashSet<(Type Message, Type Handler)> _handlers = new HashSet<(Type Message, Type Handler)>();
 
     /// <summary>Binds the consumer configuration from the <c>Bus:Consumer</c> section and takes the routing map to
     /// resolve topics.</summary>
@@ -72,6 +79,8 @@ public sealed class ConsumerConfigurator
     /// <param name="retryExcludeExceptionTypes">Exceptions excluded from retry, or <see langword="null"/> for
     /// none.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
+    /// <exception cref="InvalidOperationException">The command is not mapped to a topic, the handler is already
+    /// registered for it, the command already has a handler, or another handler has the group id.</exception>
     public ConsumerConfigurator AddCommandHandler<TCommand, TCommandHandler>(
         string groupId,
         ImmutableList<TimeSpan>? retryIntervals = null,
@@ -80,7 +89,13 @@ public sealed class ConsumerConfigurator
         where TCommand : Command
         where TCommandHandler : CommandHandler<TCommand>
     {
-        RegisterGroupId(groupId);
+        Unique<TCommand, TCommandHandler>(groupId);
+
+        if (_commands.Contains(typeof(TCommand)))
+        {
+            throw new InvalidOperationException(
+                $"'{typeof(TCommand).FullName}' already has a handler; a command has one handler.");
+        }
 
         string topic = _messages.TryGetValue(typeof(TCommand), out string? mapped)
             ? mapped
@@ -89,6 +104,9 @@ public sealed class ConsumerConfigurator
         ConsumerConfig configuration = _configuration.ConsumerConfig(groupId);
         ImmutableList<TimeSpan> intervals = retryIntervals ?? ConsumerWorkerDefaults.RetryIntervals;
         ImmutableList<Type> excludes = retryExcludeExceptionTypes ?? ConsumerWorkerDefaults.RetryExcludeExceptionTypes;
+
+        Register<TCommand, TCommandHandler>(groupId);
+        _commands.Add(typeof(TCommand));
 
         _services.AddScoped<TCommandHandler>();
 
@@ -124,7 +142,6 @@ public sealed class ConsumerConfigurator
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 logger,
                 lifetime,
-                health,
                 provider.GetRequiredService<StartupGate>(),
                 startupSignal,
                 topic,
@@ -149,6 +166,8 @@ public sealed class ConsumerConfigurator
     /// <param name="retryExcludeExceptionTypes">Exceptions excluded from retry, or <see langword="null"/> for
     /// none.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
+    /// <exception cref="InvalidOperationException">The event is not mapped to a topic, the subscriber is already
+    /// registered for it, or another handler has the group id.</exception>
     public ConsumerConfigurator AddEventSubscriber<TEvent, TEventSubscriber>(
         string groupId,
         ImmutableList<TimeSpan>? retryIntervals = null,
@@ -157,7 +176,7 @@ public sealed class ConsumerConfigurator
         where TEvent : Event
         where TEventSubscriber : EventSubscriber<TEvent>
     {
-        RegisterGroupId(groupId);
+        Unique<TEvent, TEventSubscriber>(groupId);
 
         string topic = _messages.TryGetValue(typeof(TEvent), out string? mapped)
             ? mapped
@@ -166,6 +185,8 @@ public sealed class ConsumerConfigurator
         ConsumerConfig configuration = _configuration.ConsumerConfig(groupId);
         ImmutableList<TimeSpan> intervals = retryIntervals ?? ConsumerWorkerDefaults.RetryIntervals;
         ImmutableList<Type> excludes = retryExcludeExceptionTypes ?? ConsumerWorkerDefaults.RetryExcludeExceptionTypes;
+
+        Register<TEvent, TEventSubscriber>(groupId);
 
         _services.AddScoped<TEventSubscriber>();
 
@@ -201,7 +222,6 @@ public sealed class ConsumerConfigurator
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 logger,
                 lifetime,
-                health,
                 provider.GetRequiredService<StartupGate>(),
                 startupSignal,
                 topic,
@@ -212,20 +232,33 @@ public sealed class ConsumerConfigurator
     }
 
     /// <summary>
-    /// Tracks every registered consumer group id and rejects a duplicate — like the message → topic
-    /// map, the registry is the single source the registrations check against. Two consumers sharing
-    /// a group id would also share the default machine-name <c>group.instance.id</c> and fence each
-    /// other out of the group (a fatal broker error that stops the application at startup).
+    /// Throws when the handler is already registered for the message, or another handler has the group id: the
+    /// second registration would share the first one's error and fault handlers, or take half of its partitions.
+    /// Two consumers sharing a group id would also share the default machine-name <c>group.instance.id</c> and
+    /// fence each other out of the group (a fatal broker error that stops the application at startup).
     /// </summary>
     /// <param name="groupId">The consumer group id being registered.</param>
-    /// <exception cref="InvalidOperationException">The group id is already registered by another handler.</exception>
-    private void RegisterGroupId(string groupId)
+    private void Unique<TMessage, THandler>(string groupId)
     {
-        if (!_groupIds.Add(groupId))
+        if (_handlers.Contains((typeof(TMessage), typeof(THandler))))
+        {
+            throw new InvalidOperationException(
+                $"'{typeof(THandler).FullName}' is already registered for '{typeof(TMessage).FullName}'.");
+        }
+
+        if (_groupIds.Contains(groupId))
         {
             throw new InvalidOperationException(
                 $"Consumer group id '{groupId}' is already registered; give each handler its own group id.");
         }
+    }
+
+    /// <summary>Records a registration that passed <see cref="Unique{TMessage, THandler}"/>.</summary>
+    /// <param name="groupId">The consumer group id being registered.</param>
+    private void Register<TMessage, THandler>(string groupId)
+    {
+        _handlers.Add((typeof(TMessage), typeof(THandler)));
+        _groupIds.Add(groupId);
     }
 
     /// <summary>

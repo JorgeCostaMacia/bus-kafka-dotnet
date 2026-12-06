@@ -1,3 +1,4 @@
+using System.Text;
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 using Microsoft.Extensions.Configuration;
@@ -74,5 +75,19 @@ internal sealed record AdminConfiguration
         }
 
         return adminConfiguration;
+    }
+
+    /// <summary>Prints the settings with the SASL password hidden, so that a logged configuration does not leak
+    /// it.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append(nameof(BootstrapServers)).Append(" = ").Append(BootstrapServers);
+        builder.Append(", ").Append(nameof(SaslUsername)).Append(" = ").Append(SaslUsername);
+        builder.Append(", ").Append(nameof(SaslPassword)).Append(" = ***");
+        builder.Append(", ").Append(nameof(SecurityProtocol)).Append(" = ").Append(SecurityProtocol);
+        builder.Append(", ").Append(nameof(SaslMechanism)).Append(" = ").Append(SaslMechanism);
+        builder.Append(", ").Append(nameof(TopicsBatchSize)).Append(" = ").Append(TopicsBatchSize);
+
+        return true;
     }
 }

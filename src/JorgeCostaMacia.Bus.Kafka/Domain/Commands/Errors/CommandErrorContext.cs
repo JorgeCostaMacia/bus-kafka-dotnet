@@ -17,6 +17,11 @@ public sealed record CommandErrorContext<TCommand> :
     /// <summary>The handler's failure.</summary>
     public Exception Error { get; init; }
 
+    /// <summary>The bytes of the delivery as they arrived — what a retry produces again and the <c>.error</c> record
+    /// parks, so a field this consumer does not know is not lost. <see langword="null"/> when the context was built
+    /// without them.</summary>
+    internal byte[]? Body { get; init; }
+
     /// <summary>Builds the error context over the failed command, its transport and its failure.</summary>
     /// <param name="message">The command payload.</param>
     /// <param name="transport">The Kafka transport for this delivery.</param>

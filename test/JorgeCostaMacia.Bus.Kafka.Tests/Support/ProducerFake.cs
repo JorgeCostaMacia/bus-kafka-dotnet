@@ -22,6 +22,10 @@ internal sealed class ProducerFake : IProducer
 
     public Exception? Failure { get; set; }
 
+    /// <summary>How many produces <see cref="Failure"/> fails; the ones after it succeed — a lane that comes
+    /// back.</summary>
+    public int FailureTimes { get; set; } = int.MaxValue;
+
     /// <summary>When non-empty, <see cref="Failure"/> only fails these topics — a partial outage (e.g. the retry
     /// lane down, the fault lane healthy).</summary>
     public HashSet<string> FailingTopics { get; } = new HashSet<string>();
@@ -51,8 +55,10 @@ internal sealed class ProducerFake : IProducer
             return Task.FromCanceled(cancellationToken);
         }
 
-        if (Failure is not null && (FailingTopics.Count == 0 || FailingTopics.Contains(topic)))
+        if (Failure is not null && FailureTimes > 0 && (FailingTopics.Count == 0 || FailingTopics.Contains(topic)))
         {
+            FailureTimes--;
+
             return Task.FromException(Failure);
         }
 

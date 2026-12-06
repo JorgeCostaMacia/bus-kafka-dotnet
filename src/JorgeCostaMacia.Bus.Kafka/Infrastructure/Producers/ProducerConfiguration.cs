@@ -1,3 +1,4 @@
+using System.Text;
 using Confluent.Kafka;
 
 namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
@@ -121,4 +122,8 @@ public sealed record ProducerConfiguration
         LogConnectionClose = LogConnectionClose,
         SocketKeepaliveEnable = SocketKeepaliveEnable ?? ProducerConfigurationDefaults.SocketKeepaliveEnable
     };
+
+    /// <summary>Prints the settings with the SASL password hidden, so that a logged configuration does not leak
+    /// it.</summary>
+    private bool PrintMembers(StringBuilder builder) => ConfigurationPrinter.Print(this, builder);
 }

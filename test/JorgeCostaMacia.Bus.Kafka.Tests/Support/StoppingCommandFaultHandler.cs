@@ -1,12 +1,12 @@
+using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Faults;
 
 namespace JorgeCostaMacia.Bus.Kafka.Tests.Support;
 
 /// <summary>
-/// Fault handler double that triggers the worker's stop mid-delivery and then observes the loop's
-/// token as a real produce would — drives the shutdown-cancellation lane (an
-/// <see cref="OperationCanceledException"/> in the fault lane is rethrown for the loop to exit
-/// through, the delivery left unacked).
+/// Fault handler double that triggers the worker's stop mid-delivery, records whether its token was
+/// cancelled by it, and parks — drives the stop of a delivery in flight: the stop cancels the consume,
+/// not the park.
 /// </summary>
 internal sealed class StoppingCommandFaultHandler : CommandFaultHandlerBase<TestCommand, RecordingCommandHandler>
 {
@@ -19,6 +19,9 @@ internal sealed class StoppingCommandFaultHandler : CommandFaultHandlerBase<Test
     /// <summary>Completes with the in-flight stop task once the handler triggered it.</summary>
     public Task<Task> Stopping => _stopping.Task;
 
+    /// <summary>Whether the token was cancelled once the stop began.</summary>
+    public bool Canceled { get; private set; }
+
     public override Task Handle(
         CommandFaultContext context,
         CancellationToken cancellationToken = default
@@ -26,7 +29,8 @@ internal sealed class StoppingCommandFaultHandler : CommandFaultHandlerBase<Test
     {
         _stopping.TrySetResult(Stop?.Invoke() ?? Task.CompletedTask);
 
-        cancellationToken.ThrowIfCancellationRequested();
+        Canceled = cancellationToken.IsCancellationRequested;
+        Result = FaultResult.Parked;
 
         return Task.CompletedTask;
     }

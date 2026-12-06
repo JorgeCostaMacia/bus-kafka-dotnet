@@ -20,6 +20,9 @@ internal static class KafkaLogger
     /// </summary>
     public const string Category = "JorgeCostaMacia.Bus.Kafka.Client";
 
+    /// <summary>The librdkafka facility of a broker connection that failed.</summary>
+    private const string TransportFailureFacility = "FAIL";
+
     /// <summary>
     /// Logs a Kafka client error with the error destructured in the context — critical when the client
     /// is in an unrecoverable state (<see cref="Error.IsFatal"/>), a warning otherwise (the client
@@ -65,6 +68,13 @@ internal static class KafkaLogger
             if (level > LogLevel.Error && level != LogLevel.None)
             {
                 level = LogLevel.Error;
+            }
+
+            // a FAIL log is a broker connection that failed (refused, closed, timed out): the client reconnects on
+            // its own, and an outage of every broker comes once more as the AllBrokersDown error.
+            if (log.Facility == TransportFailureFacility && level > LogLevel.Warning && level != LogLevel.None)
+            {
+                level = LogLevel.Warning;
             }
 
             logger.Log(level, "KafkaLog");

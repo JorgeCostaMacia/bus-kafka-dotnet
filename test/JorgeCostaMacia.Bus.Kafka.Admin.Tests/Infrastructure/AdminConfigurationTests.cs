@@ -23,6 +23,16 @@ public sealed class AdminConfigurationTests
         Assert.Equal(25, configuration.ResolvedTopicsBatchSize);
     }
 
+    [Fact]
+    public void ToString_TheBoundConfiguration_HidesThePassword()
+    {
+        string text = AdminConfiguration.Bind(Required()).ToString();
+
+        Assert.DoesNotContain("secret", text);
+        Assert.Contains("SaslPassword = ***", text);
+        Assert.Contains("SaslUsername = admin", text);
+    }
+
     private static IConfiguration Required()
         => new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>()

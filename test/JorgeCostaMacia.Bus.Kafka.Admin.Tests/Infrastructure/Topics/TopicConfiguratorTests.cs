@@ -132,4 +132,49 @@ public sealed class TopicConfiguratorTests
 
         Assert.Equal("'orders.error' is declared twice as a topic to create.", exception.Message);
     }
+
+    [Theory]
+    [InlineData("orders/placed")]
+    [InlineData("orders placed")]
+    [InlineData("pedidos.añadidos")]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void AddCommand_AnInvalidName_ThrowsBeforeAnyRequest(string topic)
+    {
+        // the broker would reject the name, and the whole batch of its request with it.
+        TopicConfigurator configurator = new TopicConfigurator();
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => configurator.AddCommand<TestCommand>(topic, 3, park: false));
+
+        Assert.Equal(
+            $"'{topic}' is not a valid topic name; use ASCII letters, digits, '.', '_' and '-'.",
+            exception.Message);
+        Assert.Empty(configurator.Topics);
+    }
+
+    [Fact]
+    public void AddEvent_ANameOfEveryValidCharacter_IsAccepted()
+    {
+        TopicConfigurator configurator = new TopicConfigurator();
+
+        configurator.AddEvent<TestEvent>("Shop_v1.orders-placed.event", 3, park: false);
+
+        Assert.Equal("Shop_v1.orders-placed.event", Assert.Single(configurator.Topics).Name);
+    }
+
+    [Theory]
+    [InlineData(249, false, true)]
+    [InlineData(250, false, false)]
+    [InlineData(243, true, true)]
+    [InlineData(244, true, false)]
+    public void AddCommand_TheNameLengthLimit_LeavesRoomForTheParkSuffix(int length, bool park, bool accepted)
+    {
+        TopicConfigurator configurator = new TopicConfigurator();
+        string topic = new string('o', length);
+
+        Exception? exception = Record.Exception(() => configurator.AddCommand<TestCommand>(topic, 3, park));
+
+        Assert.Equal(accepted, exception is null);
+    }
 }

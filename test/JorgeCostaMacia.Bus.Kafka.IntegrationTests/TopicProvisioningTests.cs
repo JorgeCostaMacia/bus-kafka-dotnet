@@ -68,14 +68,21 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>
-    /// A topic that the broker rejects (a name with a character that Kafka does not allow) fails the run, and the
-    /// other topic of the same batch is still created.
+    /// A topic that the broker rejects (a name that collides with an existing one once '.' and '_' are taken as the
+    /// same character) fails the run, and the other topic of the same batch is still created. A name with a
+    /// character that Kafka does not allow fails before the run reaches the broker.
     /// </summary>
     [Fact]
     public async Task Provision_ATopicTheBrokerRejects_ReportsItAndReturns1()
     {
         string valid = Topic();
-        string invalid = Topic() + "!";
+        string existing = Topic() + ".placed";
+        string invalid = existing.Replace('.', '_');
+
+        await Broker.CreateTopicsAsync(
+            _fixture.BuildConfiguration(),
+            new string[] { existing },
+            TestContext.Current.CancellationToken);
 
         int exitCode = await Provision(topics => topics
             .AddCommand<IntegrationCommand>(valid, 1, park: false)

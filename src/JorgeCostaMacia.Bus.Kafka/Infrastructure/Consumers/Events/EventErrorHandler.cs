@@ -17,10 +17,11 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Events;
 /// filter the retry out; a positive one is parked through the retry scheduler to be produced back at
 /// its time — or, with no scheduler registered, parked to <c>.error</c> as terminal, since it cannot
 /// be delayed); a terminal failure parks an <see cref="EventError{TEvent}"/> to the topic's
-/// <c>.error</c>. It reports how it left the delivery through <c>Result</c>: a produce failure or a
-/// scheduler hiccup leaves it <see cref="ErrorResult.Unhandled"/> (the worker escalates it to the fault handler); only
-/// an unreadable envelope reports <see cref="ErrorResult.Faulted"/>, handing the delivery to
-/// the fault handler.
+/// <c>.error</c>, its <c>message</c> the JSON that arrived. It reports how it left the delivery through
+/// <c>Result</c>: a transient produce failure or a scheduler hiccup is <see cref="ErrorResult.Transient"/> (the
+/// worker rewinds the delivery); a produce that the broker refuses is <see cref="ErrorResult.Unhandled"/> (the worker
+/// escalates it to the fault handler); only an unreadable envelope reports <see cref="ErrorResult.Faulted"/>, handing
+/// the delivery to the fault handler.
 /// </summary>
 /// <typeparam name="TEvent">The event type this handler manages the failures of.</typeparam>
 /// <typeparam name="TEventSubscriber">The event subscriber it is paired with — ties this error handler to its event and
@@ -77,8 +78,9 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
     /// Manages the failed event: a retryable failure requeues or schedules following the interval
     /// ladder; a terminal failure parks an <see cref="EventError{TEvent}"/> to the error topic.
     /// Reports how it left the delivery through <c>Result</c>. Never throws for control flow: a
-    /// produce failure or a scheduler hiccup is <see cref="ErrorResult.Unhandled"/>; an
-    /// unreadable envelope is <see cref="ErrorResult.Faulted"/>.
+    /// transient produce failure or a scheduler hiccup is <see cref="ErrorResult.Transient"/>; a produce that the
+    /// broker refuses is <see cref="ErrorResult.Unhandled"/>; an unreadable envelope is
+    /// <see cref="ErrorResult.Faulted"/>.
     /// </summary>
     /// <param name="context">The delivery's error context — the typed event, its envelope and the exception.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
@@ -110,6 +112,18 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
         catch (OperationCanceledException)
         {
             Result = ErrorResult.Unhandled;
+        }
+        // a broker that does not answer, a park topic that is still being created, a timeout or a producer that is
+        // stopping clear on their own: the worker rewinds the delivery and consumes it again, and the delivery does
+        // not go to the fault lane.
+        catch (Exception produce) when (TransientFailure.Is(produce))
+        {
+            using (BusLogger.DescriptionContext(BusLoggerDescriptions.DeliveryRewound))
+            {
+                _logger.LogError(produce, "ProducerFailed");
+            }
+
+            Result = ErrorResult.Transient;
         }
         catch (ProduceException<Null, byte[]> produce)
         {
@@ -161,8 +175,8 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
     /// <summary>
     /// Parks a delayed retry through the scheduler — produced back to the topic at its time. With no
     /// scheduler registered the failure cannot be delayed, so it parks to the error topic as terminal;
-    /// a scheduler that fails reports <see cref="ErrorResult.Unhandled"/> — the worker escalates the delivery to the
-    /// fault handler.
+    /// a scheduler that fails (its store is down) reports <see cref="ErrorResult.Transient"/> — the worker rewinds the
+    /// delivery and consumes it again.
     /// </summary>
     private async Task<ErrorResult> Schedule(
         EventErrorContext<TEvent> context,
@@ -208,13 +222,13 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
                 _logger.LogError(schedule, "RetryFailed");
             }
 
-            return ErrorResult.Unhandled;
+            return ErrorResult.Transient;
         }
     }
 
     /// <summary>Parks the subscriber failure to the error topic: an <see cref="EventError{TEvent}"/> body built from
-    /// the context (the typed event reused, not re-deserialized), the envelope cloned with the failure stamped on top.
-    /// The caller logs the outcome.</summary>
+    /// the context, its <c>message</c> the JSON that arrived, the envelope cloned with the failure stamped on top. The
+    /// caller logs the outcome.</summary>
     private async Task ParkError(
         EventErrorContext<TEvent> context,
         CancellationToken cancellationToken
@@ -230,15 +244,16 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
             _topic + ErrorTopicSuffix,
             new Message<Null, byte[]>
             {
-                Value = JsonSerializer.SerializeToUtf8Bytes(error, BusSerializer.Options),
+                Value = BusSerializer.SerializeErrorRecord(error, context.Body),
                 Headers = ErrorHeaders(context)
             },
             CancellationToken.None);
     }
 
-    /// <summary>The retry's body — the typed event re-serialized.</summary>
+    /// <summary>The retry's body — the bytes that arrived, so a field this consumer does not know travels on; the
+    /// typed event re-serialized only for a context built without them.</summary>
     private static byte[] Body(EventErrorContext<TEvent> context)
-        => JsonSerializer.SerializeToUtf8Bytes(context.Message, BusSerializer.Options);
+        => context.Body ?? JsonSerializer.SerializeToUtf8Bytes(context.Message, BusSerializer.Options);
 
     /// <summary>The retry's headers — the envelope cloned, <c>RetryCount</c> incremented and the retry re-targeted to
     /// this group only.</summary>

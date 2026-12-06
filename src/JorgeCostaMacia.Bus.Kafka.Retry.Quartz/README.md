@@ -48,6 +48,8 @@ services
 
 Each parked retry is a **durable** job grouped under its topic, named `groupId:messageId:retryCount` (traceable; the same delivery parked twice just overwrites itself, and the subscriber groups of one event never overwrite each other) and described with the failing consumer group id. Its single trigger fires the produce **exactly at the scheduled time**, then repeats it **every five minutes** while it keeps failing — four re-executions after the first fire, the same semantics as the bus's retries. The trigger has no Quartz retry policy (`RetryPolicy.None`), so only that schedule fires it, and the job is `[DisallowConcurrentExecution]`: a recovered fire, a manual re-fire or a late repetition waits for a running fire. The produce does not take the shutdown token, since the client delivers a canceled produce anyway: a fire that has started finishes its produce, and deletes its job when it succeeds. That holds only when the worker fleet waits for the running jobs at shutdown (`WaitForJobsToComplete`, as in the sample): otherwise the store closes under a running fire, its delete fails, and the next fire produces the retry again. The job name is the group id plus 39 characters: on a store whose `job_name` and `trigger_name` columns are limited (`nvarchar(150)` in Quartz's SQL Server schema), keep the group ids under 110 characters, and the topics, which name the job groups, under 150; Postgres stores them as `text`. A successful produce deletes the job; with the attempts exhausted Quartz completes the trigger and the durable job stays **parked as the dead-letter**: trigger-less, visible in the store, re-firable with `IScheduler.TriggerJob` (it deletes itself when a re-fire finally succeeds). The produce exception bubbles out of the job, so any Quartz job listeners (e.g. `JorgeCostaMacia.Quartz.Serilog`) observe every failed attempt.
 
+A fire that the scheduler missed while it was down runs at once, with the repetitions it still had: the trigger states its misfire instruction, so the scheduler's default does not decide it. A Quartz retry policy (`UseDefaultRetryPolicy`) does not apply to these jobs, since the trigger's repetitions are the retries. A delete that fails after a successful produce unschedules the job's triggers, so the retry is not produced again; the job stays in the store without a trigger. `AddRetryContext` fails the host start when the application did not register Quartz. The job keeps the bytes that arrived, not the message serialized again.
+
 ### Finding and replaying dead-letters
 
 A dead-letter is a **durable retry job with no trigger** left in the store. List them straight from the Quartz tables (Postgres, default prefix); the filter on the job class leaves out the application's own durable jobs:
@@ -64,7 +66,7 @@ WHERE jd.is_durable = true
   AND t.trigger_name IS NULL;                       -- no trigger => the retry ladder is exhausted
 ```
 
-Re-fire one to retry the produce (it deletes itself once the produce finally succeeds):
+A trigger-less job is a dead-letter, or a retry that was produced but whose delete failed. Before you re-fire one, check that its message is not on the topic already (its `jcm-message-id` and `jcm-retry-count`). Re-fire one to retry the produce (it deletes itself once the produce finally succeeds):
 
 ```csharp
 await scheduler.TriggerJob(new JobKey(jobName, jobGroup), cancellationToken);

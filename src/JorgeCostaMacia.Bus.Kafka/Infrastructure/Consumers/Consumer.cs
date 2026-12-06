@@ -48,6 +48,9 @@ internal sealed class Consumer : IConsumer
     }
 
     /// <inheritdoc />
+    public void Seek(TopicPartitionOffset offset) => _consumer.Seek(offset);
+
+    /// <inheritdoc />
     public void Close() => _consumer.Close();
 
     /// <inheritdoc />

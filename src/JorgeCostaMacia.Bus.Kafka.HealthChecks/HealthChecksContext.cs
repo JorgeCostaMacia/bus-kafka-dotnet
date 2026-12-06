@@ -14,15 +14,15 @@ namespace JorgeCostaMacia.Bus.Kafka.HealthChecks;
 public static class HealthChecksContext
 {
     /// <summary>
-    /// Registers the Kafka bus health check: healthy while the bus reaches the brokers (an untouched
-    /// bus counts as reachable — nothing observed yet), the failure status once the client reports
-    /// every broker down, until a successful produce or consumed delivery, or a probe of the cluster while
-    /// it is down, flips it back. Tag it
-    /// (typically <c>"ready"</c>) to pick which health endpoints run it.
+    /// Registers the Kafka bus health check: healthy once the bus reaches the brokers (a produce acked,
+    /// or a probe of the cluster answered), the failure status before that and once the client reports
+    /// every broker down, until a successful produce or a probe flips it back. The bus starts not up, so
+    /// the first check probes, for up to 5 seconds. Tag it (typically <c>"ready"</c>) to pick which health
+    /// endpoints run it.
     /// </summary>
     /// <param name="builder">The health checks builder.</param>
     /// <param name="name">The health check's name, <c>bus-kafka</c> by default.</param>
-    /// <param name="failureStatus">The status reported when every broker is unreachable, or <see langword="null"/> for
+    /// <param name="failureStatus">The status reported when the brokers are not reached, or <see langword="null"/> for
     /// <see cref="HealthStatus.Unhealthy"/>.</param>
     /// <param name="tags">The tags the health endpoints filter on (typically <c>"ready"</c> for readiness), or
     /// <see langword="null"/> for none.</param>

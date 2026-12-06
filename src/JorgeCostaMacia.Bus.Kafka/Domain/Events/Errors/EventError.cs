@@ -5,8 +5,8 @@ namespace JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
 
 /// <summary>
 /// The body parked to an event topic's <c>.error</c> when the event's subscriber fails terminally —
-/// MassTransit-style: the original event embedded <b>fully typed</b> (the subscriber already ran, so
-/// it deserialized once — the error handler reuses that instance, never re-deserializes) together
+/// MassTransit-style: the original event embedded as it arrived (the parked JSON holds the bytes
+/// that the topic delivered, so a field that this consumer does not know is kept) together
 /// with every error detail and the transport details (topic, partition, offset, timestamp,
 /// headers), so browsing the error topic shows the whole failure in one place. The header values are
 /// a browsable text view; the original envelope (message id, correlation id and the rest of the
@@ -50,7 +50,7 @@ public sealed record EventError<TEvent> : IErrorMessage
     /// </summary>
     public ImmutableList<KeyValuePair<string, string>> Headers { get; init; }
 
-    /// <summary>The original event, fully typed.</summary>
+    /// <summary>The original event. The parked JSON holds it as it arrived, every field kept.</summary>
     public TEvent Message { get; init; }
 
     /// <summary>Creates the parked body over the failure's details and the failed event.</summary>
@@ -64,7 +64,8 @@ public sealed record EventError<TEvent> : IErrorMessage
     /// <param name="offset">The offset within the partition.</param>
     /// <param name="timestamp">UTC time Kafka assigned to the message.</param>
     /// <param name="headers">The delivery's headers as browsable text.</param>
-    /// <param name="message">The original event, fully typed.</param>
+    /// <param name="message">The original event; the parked JSON replaces it with the bytes that
+    /// arrived.</param>
     public EventError(
         ErrorInfo error,
         DateTime errorOccurredAt,

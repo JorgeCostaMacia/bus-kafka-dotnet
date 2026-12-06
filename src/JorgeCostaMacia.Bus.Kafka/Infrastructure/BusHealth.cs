@@ -3,21 +3,23 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure;
 /// <summary>
 /// The bus's broker-reachability tracker — a container-owned singleton fed by the transport itself:
 /// the librdkafka error callbacks flip it down on <c>AllBrokersDown</c> (every producer and consumer
-/// connection lost), and any successful produce or consumed delivery flips it back up. It starts up —
-/// nothing observed yet means the brokers are assumed reachable — and stamps the UTC instant of each
-/// flip, so a health check can report both the state and how long it has held. Thread-safe: the
-/// callbacks, the producers and the consumer loops all feed it concurrently, so the flip and its
-/// timestamp move together under a lock.
+/// connection lost), and a broker-acked produce or a broker probe that answers flips it up. A consumed
+/// delivery does not: the client hands out deliveries that it fetched before the brokers went away. It
+/// starts not up — the brokers are not reached yet — until the first produce is acked or the first probe
+/// answers, and it stamps the UTC instant of each flip, so a health check can report both the state and
+/// how long it has held. Thread-safe: the callbacks, the producers and the probe all feed it
+/// concurrently, so the flip and its timestamp move together under a lock.
 /// </summary>
 internal sealed class BusHealth
 {
     private readonly object _gate = new object();
 
-    private bool _isUp = true;
+    private bool _isUp;
+    private bool _reached;
     private DateTime _changedAt = DateTime.UtcNow;
 
-    /// <summary>Whether the brokers are reachable — up until the client reports every broker down, up again on the
-    /// first successful produce or consumed delivery.</summary>
+    /// <summary>Whether the brokers are reachable — not until the first acked produce or answered probe, down when
+    /// the client reports every broker down, up again on the next acked produce or answered probe.</summary>
     public bool IsUp
     {
         get
@@ -42,35 +44,46 @@ internal sealed class BusHealth
     }
 
     /// <summary>The state and the instant it last changed, read together.</summary>
-    /// <returns>Whether the brokers are reachable, and the UTC instant of the last change.</returns>
-    public (bool IsUp, DateTime ChangedAt) Snapshot()
+    /// <returns>Whether the brokers are reachable, whether the bus has reached them since it started, and the UTC
+    /// instant of the last change.</returns>
+    public (bool IsUp, bool Reached, DateTime ChangedAt) Snapshot()
     {
         lock (_gate)
         {
-            return (_isUp, _changedAt);
+            return (_isUp, _reached, _changedAt);
         }
     }
 
-    /// <summary>Reports the brokers reachable — a successful produce, a consumed delivery or a broker probe that
-    /// answered; stamps <see cref="ChangedAt"/> only on an actual flip.</summary>
-    public void Up() => Set(up: true);
-
-    /// <summary>Reports every broker unreachable — the client's <c>AllBrokersDown</c>; stamps <see cref="ChangedAt"/>
-    /// only on an actual flip.</summary>
-    public void Down() => Set(up: false);
-
-    /// <summary>Flips the state under the gate — only on an actual change, so <see cref="ChangedAt"/> keeps the instant
-    /// of the flip, not of the last report.</summary>
-    private void Set(bool up)
+    /// <summary>Reports the brokers reachable — a broker-acked produce or a broker probe that answered; stamps
+    /// <see cref="ChangedAt"/> only on an actual flip.</summary>
+    public void Up()
     {
         lock (_gate)
         {
-            if (_isUp == up)
+            _reached = true;
+
+            if (_isUp)
             {
                 return;
             }
 
-            _isUp = up;
+            _isUp = true;
+            _changedAt = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>Reports every broker unreachable — the client's <c>AllBrokersDown</c>; stamps <see cref="ChangedAt"/>
+    /// only on an actual flip.</summary>
+    public void Down()
+    {
+        lock (_gate)
+        {
+            if (!_isUp)
+            {
+                return;
+            }
+
+            _isUp = false;
             _changedAt = DateTime.UtcNow;
         }
     }

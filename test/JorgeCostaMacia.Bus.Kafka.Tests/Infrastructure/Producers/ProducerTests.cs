@@ -115,6 +115,136 @@ public sealed class ProducerTests
     }
 
     [Fact]
+    public async Task Produce_AfterDispose_ThrowsObjectDisposedAndEnqueuesNothing()
+    {
+        KafkaProducer sut = Sut();
+        sut.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(
+            () => sut.Produce("orders", Message(), TestContext.Current.CancellationToken));
+
+        Assert.Empty(_kafka.Produced);
+    }
+
+    [Fact]
+    public async Task Dispose_ADeliveryNotAckedYet_FlushesThenFailsIt()
+    {
+        // the client never completes a delivery after its dispose: the gate fails it, so its caller does not
+        // wait for ever.
+        _kafka.Pending = true;
+        KafkaProducer sut = Sut();
+        Task produce = sut.Produce("orders", Message(), TestContext.Current.CancellationToken);
+
+        sut.Dispose();
+
+        ObjectDisposedException exception = await Assert.ThrowsAsync<ObjectDisposedException>(() => produce);
+        Assert.Contains("its delivery is unknown", exception.Message);
+        Assert.Equal(1, _kafka.TimedFlushes);
+        Assert.True(_kafka.Disposed);
+    }
+
+    [Fact]
+    public void Dispose_Twice_FlushesAndDisposesTheClientOnce()
+    {
+        KafkaProducer sut = Sut();
+
+        sut.Dispose();
+        sut.Dispose();
+
+        Assert.Equal(1, _kafka.TimedFlushes);
+        Assert.Equal(1, _kafka.Disposals);
+    }
+
+    [Fact]
+    public void Dispose_TheFlushFails_StillDisposesTheClient()
+    {
+        _kafka.FlushFailure = new KafkaException(ErrorCode.Local_Fail);
+        KafkaProducer sut = Sut();
+
+        sut.Dispose();
+
+        Assert.True(_kafka.Disposed);
+    }
+
+    [Fact]
+    public void Handle_AfterDispose_ThrowsObjectDisposed()
+    {
+        // a handle of a disposed client would crash the process when it is used.
+        KafkaProducer sut = Sut();
+        sut.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => sut.Handle);
+        Assert.True(sut.IsDisposed);
+    }
+
+    [Fact]
+    public async Task Produce_ATokenCanceledBeforeTheEnqueue_EnqueuesNothing()
+    {
+        using CancellationTokenSource source = new CancellationTokenSource();
+        await source.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => Sut().Produce("orders", Message(), source.Token));
+
+        Assert.Empty(_kafka.Produced);
+    }
+
+    [Fact]
+    public async Task Produce_ATokenCanceledAfterTheEnqueue_StillReportsTheAck()
+    {
+        // once the client holds the message it is delivered whatever the token says: the task reports the
+        // broker's answer, not the cancellation.
+        _kafka.Pending = true;
+        using CancellationTokenSource source = new CancellationTokenSource();
+        Task produce = Sut().Produce("orders", Message(), source.Token);
+
+        await source.CancelAsync();
+
+        Assert.False(produce.IsCompleted);
+
+        _kafka.CompletePending();
+        await produce.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.True(_health.IsUp);
+    }
+
+    [Fact]
+    public async Task Produce_ABatchWithACanceledToken_EnqueuesNone()
+    {
+        using CancellationTokenSource source = new CancellationTokenSource();
+        await source.CancelAsync();
+        List<KeyValuePair<string, Message<Null, byte[]>>> messages
+            = new List<KeyValuePair<string, Message<Null, byte[]>>>
+        {
+            new KeyValuePair<string, Message<Null, byte[]>>("orders", Message("a")),
+            new KeyValuePair<string, Message<Null, byte[]>>("payments", Message("b"))
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Sut().Produce(messages, source.Token));
+
+        Assert.Empty(_kafka.Produced);
+    }
+
+    [Fact]
+    public async Task Produce_ABatchWhoseTokenIsCanceledMidway_EnqueuesEveryPair()
+    {
+        // the token is checked once, for the whole batch: a cancellation in the middle does not leave half
+        // of it enqueued.
+        using CancellationTokenSource source = new CancellationTokenSource();
+
+        await Sut().Produce(Pairs(source), source.Token);
+
+        Assert.Equal(new string[] { "orders", "payments" }, _kafka.Produced.Select(produced => produced.Topic));
+
+        static IEnumerable<KeyValuePair<string, Message<Null, byte[]>>> Pairs(CancellationTokenSource source)
+        {
+            yield return new KeyValuePair<string, Message<Null, byte[]>>("orders", Message("a"));
+            source.Cancel();
+            yield return new KeyValuePair<string, Message<Null, byte[]>>("payments", Message("b"));
+        }
+    }
+
+    [Fact]
     public async Task Produce_ABatchWithOneFailingPair_ThrowsAndStillProducesTheRest()
     {
         // the pairs are enqueued together and awaited together: one failing pair faults the await

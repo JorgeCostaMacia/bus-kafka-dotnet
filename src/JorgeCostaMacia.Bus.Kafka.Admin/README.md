@@ -53,10 +53,10 @@ tools/Shop.Contracts.Kafka.Admin/
 
 Each context declares its topics with the routes of its contracts. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike, and each declaration states two things:
 
-- **`partitions`**: `-1` takes the broker's default count, or `1` to `100000`. The replication factor is always the broker's.
+- **`partitions`**: `-1` takes the broker's default count, or `1` to `100000`. The replication factor is always the broker's: the run reports it, and warns when it is `1` on a cluster of more than one broker, where the loss of one broker loses messages.
 - **`park`**: `true` also creates the `{topic}.error` and `{topic}.fault` park topics, with the broker's default count. Set it for each topic that a service consumes, so that a service can park a failed delivery without the permission to create topics.
 
-A wrong declaration (a blank name, a count out of range, a name declared twice, the park topics included) fails the run before it connects to the broker. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
+A wrong declaration (a blank name, a name with a character other than ASCII letters, digits, `.`, `_` and `-`, a name of `.` or `..`, a name longer than 249 characters — 243 with `park`, for the `.error` suffix — a count out of range, a name declared twice, the park topics included) fails the run before it connects to the broker. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
 
 ```csharp
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
@@ -86,9 +86,9 @@ return await AdminContext.ProvisionTopics(args, topics => topics
 `AdminContext.ProvisionTopics` creates each declared topic that does not exist and leaves the existing ones as they are. It writes one line per topic and a summary to the standard output, and returns the exit code:
 
 ```text
-created shop.v1.orders.place.command (4 partitions)
-exists shop.v1.orders.placed.event (4 partitions)
-exists shop.v1.payments.settled.event (8 partitions, declared 4)
+created shop.v1.orders.place.command (4 partitions, replication 3)
+exists shop.v1.orders.placed.event (4 partitions, replication 3)
+exists shop.v1.payments.settled.event (8 partitions, replication 3, declared 4)
 failed shop.v1.payments.refund.command: <the broker's reason>
 1 created, 2 existed, 1 failed
 ```
@@ -96,6 +96,7 @@ failed shop.v1.payments.refund.command: <the broker's reason>
 - **`0`**: every declared topic was created or existed.
 - **`1`**: a configuration or declaration error, rejected credentials, a broker that could not be reached, or a topic that the broker rejected. A rejected topic does not stop the run: the other topics are still created.
 - **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka only adds partitions, and adding them moves keys to other partitions, so that stays a person's decision.
+- **A replication factor of `1` on a cluster of more than one broker is a warning, not a failure**: a `warning <topic>: replication factor 1 on a cluster of <n> brokers` line. The broker's `default.replication.factor` decides it.
 - **Every other failure is one `failed: …` line**, never a stack trace or the client's own log lines. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error as the reason.
 
 ### Configuration

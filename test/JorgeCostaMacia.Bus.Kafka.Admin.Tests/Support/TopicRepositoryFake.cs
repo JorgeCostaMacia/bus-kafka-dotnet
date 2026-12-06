@@ -5,8 +5,9 @@ using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 
 /// <summary>
-/// A broker in memory: it knows some topics with their partition counts, rejects the topics it is told to
-/// reject, and records every create request, so a test can read what the provisioning asked for.
+/// A broker in memory: it knows some topics with their partition counts, gives every topic the same replication
+/// factor, rejects the topics it is told to reject, and records every create request, so a test can read what the
+/// provisioning asked for.
 /// </summary>
 internal sealed class TopicRepositoryFake : ITopicRepository
 {
@@ -14,23 +15,31 @@ internal sealed class TopicRepositoryFake : ITopicRepository
     private readonly Dictionary<string, string> _rejected;
     private readonly bool _unreachable;
     private readonly bool _credentialsRejected;
+    private readonly int _brokers;
+    private readonly int _replicationFactor;
 
     /// <summary>Creates the fake broker.</summary>
     /// <param name="topics">The topics that exist, with their partition counts.</param>
     /// <param name="rejected">The topics that a create request rejects, with the broker's reason.</param>
     /// <param name="unreachable">Whether every request fails as if no broker answered.</param>
     /// <param name="credentialsRejected">Whether the broker rejects the credentials.</param>
+    /// <param name="brokers">How many brokers the cluster has.</param>
+    /// <param name="replicationFactor">The replication factor of every topic.</param>
     public TopicRepositoryFake(
         IReadOnlyDictionary<string, int>? topics = null,
         IReadOnlyDictionary<string, string>? rejected = null,
         bool unreachable = false,
-        bool credentialsRejected = false
+        bool credentialsRejected = false,
+        int brokers = 1,
+        int replicationFactor = 1
     )
     {
         _topics = new Dictionary<string, int>(topics ?? new Dictionary<string, int>());
         _rejected = new Dictionary<string, string>(rejected ?? new Dictionary<string, string>());
         _unreachable = unreachable;
         _credentialsRejected = credentialsRejected;
+        _brokers = brokers;
+        _replicationFactor = replicationFactor;
     }
 
     /// <summary>The topics of each create request, in the order of the requests.</summary>
@@ -42,9 +51,25 @@ internal sealed class TopicRepositoryFake : ITopicRepository
     /// <summary>Whether the provisioning disposed the client.</summary>
     public bool Disposed { get; private set; }
 
+    /// <summary>When set, thrown by every describe — a failure that is not a Kafka error.</summary>
+    public Exception? DescribeFailure { get; set; }
+
+    /// <summary>When set, thrown by every create request — a failure that is not a Kafka error.</summary>
+    public Exception? CreateFailure { get; set; }
+
+    /// <summary>How many describes ran.</summary>
+    public int Describes { get; private set; }
+
     /// <inheritdoc />
-    Task<IReadOnlyList<Topic>> ITopicRepository.Topics()
+    public Task<Cluster> Describe()
     {
+        Describes++;
+
+        if (DescribeFailure is not null)
+        {
+            throw DescribeFailure;
+        }
+
         if (_credentialsRejected)
         {
             throw new KafkaException(new Error(ErrorCode.Local_Authentication, "SASL authentication error"));
@@ -55,14 +80,20 @@ internal sealed class TopicRepositoryFake : ITopicRepository
             throw new KafkaException(new Error(ErrorCode.Local_Transport, "Broker transport failure"));
         }
 
-        return Task.FromResult<IReadOnlyList<Topic>>(
-            _topics.Select(topic => new Topic(topic.Key, topic.Value)).ToList());
+        return Task.FromResult(new Cluster(
+            _brokers,
+            _topics.Select(topic => new ExistingTopic(topic.Key, topic.Value, _replicationFactor)).ToList()));
     }
 
     /// <inheritdoc />
     public Task<IReadOnlyList<CreateTopicReport>> Create(IReadOnlyList<Topic> topics)
     {
         CreateRequests.Add(topics);
+
+        if (CreateFailure is not null)
+        {
+            throw CreateFailure;
+        }
 
         List<CreateTopicReport> reports = new List<CreateTopicReport>();
 

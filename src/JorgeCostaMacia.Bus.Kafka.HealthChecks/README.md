@@ -28,12 +28,14 @@ services.AddHealthChecks().AddKafkaBus(tags: new string[] { "ready" });
 
 The check reports:
 
-- **Healthy** — the bus reaches the brokers, *or nothing has been observed yet*: an untouched bus counts as reachable, so a service that has not produced or consumed is not a failure.
-- **The registration's failure status** (`Unhealthy` by default; pass `failureStatus` to soften it) — the client reported **every** broker down (librdkafka's *all brokers down*); the client keeps reconnecting on its own, and the first successful produce or consumed delivery, or the first check whose probe gets an answer from the cluster, flips the check back to healthy. The result's data carries the UTC instant of the flip under `changedAt`, so the endpoint shows how long the outage has held.
+- **Healthy** — the bus reaches the brokers: a produce got the broker's ack, or a probe got an answer from the cluster.
+- **The registration's failure status** (`Unhealthy` by default; pass `failureStatus` to soften it) — the bus has not reached the brokers yet (`The bus has not reached the Kafka brokers yet.`), or the client reported **every** broker down (librdkafka's *all brokers down*: `All Kafka brokers are unreachable.`). The client keeps reconnecting on its own. The result's data carries the UTC instant of the last flip under `changedAt`, so the endpoint shows how long the outage has held.
+
+The bus starts not up: it has proved nothing yet. While it is not up, each check probes the cluster over the producer's connections, with a request of up to 5 seconds, and an answer flips it to healthy; so does the first successful produce. So the first check of a new instance waits for the probe: give the readiness probe a timeout above 5 seconds.
 
 A single failed produce does **not** flip the check — only the client's whole-broker-set signal does; per-message failures belong to the bus's retry and parking lanes.
 
-The state is one per bus, shared by the producer and every consumer: a signal from any of them flips it. The consumers connect one startup slot at a time (the transport's `StartupMaxConcurrency`), so the check of a service with many consumers can report healthy before all of them have joined their groups.
+The state is one per bus: a broker-acked produce or a probe answer sets it up, and an *all brokers down* error of the producer or of any consumer sets it down. The consumers connect one startup slot at a time (the transport's `StartupMaxConcurrency`), so the check of a service with many consumers can report healthy before all of them have joined their groups.
 
 The check registers under the name `bus-kafka` (override it with `name` when one service runs several buses).
 
