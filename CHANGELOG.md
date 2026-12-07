@@ -2,6 +2,17 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [8.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v7.0.0...v8.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* The `.error` record parks the JSON that arrived. Duplicate registrations and a second `AddBusContext` throw. The consumers run with `AllowAutoCreateTopics` `false`, and the producer with `LingerMs` `5`. The health check starts not up. The type headers use `Type.ToString()`. A transient park failure seeks back instead of going to `.fault`. The Send token is honored only before the enqueue. The package needs JorgeCostaMacia.Bus 5.1.0 and JorgeCostaMacia.DDD 12. The `ScheduleFailed` description changed, and `DeliveryRewound` is new. The Admin line format changed.
+
+### Fixed
+
+* rewind unparked deliveries, a stop that finishes its work ([#9](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/issues/9)) ([5352362](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/535236211fa95c89031f2c4bcea422b42cabe592))
+
 ## [7.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v6.0.0...v7.0.0) (2026-12-04)
 
 
