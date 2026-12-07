@@ -145,7 +145,9 @@ The Serilog setup is the one of a service: `WithDefaults()` of [JorgeCostaMacia.
 | `TopicFailed` | Error | `Topic`, `Reason` |
 | `ProvisionFailed` | Error | `Reason` |
 | `ProvisionCompleted` | Information, Warning when a topic failed | `Created`, `Existed`, `Failed` |
-| `KafkaLog` | Debug | `KafkaName`, `KafkaFacility`, `KafkaMessage` |
+| `KafkaLog` | Debug | `KafkaName`, `KafkaLevel`, `KafkaFacility`, `KafkaMessage` |
+
+An event leaves out a value that the run does not know. `TopicCreated` has no `ReplicationFactor` when the read after the creation does not find the topic yet, and then has no `Partitions` either when the topic was declared with `-1`. `TopicExists` has neither when another run created the topic between the read and the create.
 
 With the setup above, a run looks like this (the properties of the `Serilog` enrichers left out):
 
@@ -162,7 +164,7 @@ With the setup above, a run looks like this (the properties of the `Serilog` enr
 - **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka only adds partitions, and adding them moves keys to other partitions, so that stays a person's decision.
 - **A replication factor of `1` on a cluster of more than one broker is a warning, not a failure**: `TopicReplicationLow`. The broker's `default.replication.factor` decides it.
 - **Every other failure is one `ProvisionFailed` error**, never an unhandled exception. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error in `Reason`.
-- **The package writes nothing to the console by itself.** The Kafka client's own messages are `KafkaLog` at `Debug`, for a connection that needs debugging.
+- **The package writes nothing to the console by itself.** The Kafka client's own messages are `KafkaLog` at `Debug`, for a connection that needs debugging, with the client's own severity in `KafkaLevel`. The run skips them when the logger does not log `Debug`.
 
 ### Configuration
 

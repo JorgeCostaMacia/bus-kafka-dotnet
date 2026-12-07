@@ -13,10 +13,14 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 internal sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger, IDisposable
 {
     private readonly Logger _serilog;
+    private readonly LogLevel _minimumLevel;
 
     /// <summary>Builds the pipeline: every level, the log context, and a sink that keeps the events.</summary>
-    public CapturingLogger()
+    /// <param name="minimumLevel">The lowest level that <see cref="IsEnabled"/> reports as enabled. <see cref="Log"/>
+    /// keeps every event that it receives, so a test sees a call that did not check <see cref="IsEnabled"/>.</param>
+    public CapturingLogger(LogLevel minimumLevel = LogLevel.Trace)
     {
+        _minimumLevel = minimumLevel;
         _serilog = new LoggerConfiguration()
             .MinimumLevel.Verbose()
             .Enrich.FromLogContext()
@@ -60,7 +64,7 @@ internal sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger, ID
         => null;
 
     /// <inheritdoc />
-    public bool IsEnabled(LogLevel logLevel) => true;
+    public bool IsEnabled(LogLevel logLevel) => logLevel >= _minimumLevel;
 
     /// <inheritdoc />
     public void Log<TState>(

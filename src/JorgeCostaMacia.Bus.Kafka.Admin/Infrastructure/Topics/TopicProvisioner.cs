@@ -227,7 +227,7 @@ internal sealed class TopicProvisioner
 
     /// <summary>Reads the cluster again and logs each created topic, with the partition count and the replication
     /// factor that the broker gave it. A topic that the read does not find yet keeps its declared count, with no
-    /// replication factor.</summary>
+    /// replication factor, and with no count when it was declared with the broker's default.</summary>
     private async Task ReportCreated(
         ITopicRepository repository,
         List<Topic> created,
@@ -247,7 +247,11 @@ internal sealed class TopicProvisioner
 
             if (existing is null)
             {
-                AdminLogger.TopicCreated(_logger, topic.Name, topic.Partitions, null);
+                AdminLogger.TopicCreated(
+                    _logger,
+                    topic.Name,
+                    topic.Partitions == -1 ? null : topic.Partitions,
+                    null);
 
                 continue;
             }

@@ -314,6 +314,42 @@ public sealed class TopicProvisionerTests
     }
 
     [Fact]
+    public async Task Provision_ACreatedTopicThatTheReadDoesNotFindYet_LogsWhatItKnows()
+    {
+        // the declared count of a topic with -1 is not a count: the event leaves it out, as the replication factor.
+        TopicRepositoryFake broker = new TopicRepositoryFake() { HidesCreated = true };
+
+        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4, park: true), broker);
+
+        LogEvent created = run.Logs.Single("TopicCreated", Place);
+        LogEvent error = run.Logs.Single("TopicCreated", Place + ".error");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(4, CapturingLogger.Scalar(created, "Partitions"));
+        Assert.False(created.Properties.ContainsKey("ReplicationFactor"));
+        Assert.False(error.Properties.ContainsKey("Partitions"));
+        Assert.False(error.Properties.ContainsKey("ReplicationFactor"));
+        run.AssertCompleted(LogEventLevel.Information, created: 3, existed: 0, failed: 0);
+    }
+
+    [Fact]
+    public async Task Provision_ATopicThatAnotherRunCreatedFirst_LogsTopicExistsWithItsNameOnly()
+    {
+        TopicRepositoryFake broker = new TopicRepositoryFake();
+        broker.CreatedByAnotherRun.Add(Place);
+
+        Run run = await Provision(admin => admin.AddCommand<TestCommand>(Place, 4, park: false), broker);
+
+        LogEvent exists = run.Logs.Single("TopicExists", Place);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(LogEventLevel.Information, exists.Level);
+        Assert.False(exists.Properties.ContainsKey("Partitions"));
+        Assert.False(exists.Properties.ContainsKey("ReplicationFactor"));
+        run.AssertCompleted(LogEventLevel.Information, created: 0, existed: 1, failed: 0);
+    }
+
+    [Fact]
     public async Task Provision_AReadThatFailsWithoutAKafkaError_Returns1AndSaysSo()
     {
         // any failure of the read is one error and exit code 1, not an unhandled exception.

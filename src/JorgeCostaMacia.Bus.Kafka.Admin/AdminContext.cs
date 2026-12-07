@@ -27,15 +27,18 @@ public static class AdminContext
     /// <param name="admin">Declares the topics to create, with their partition counts and park topics.</param>
     /// <returns><c>0</c> when every declared topic was created or existed; <c>1</c> on a configuration or
     /// declaration error, a rejected credential, an unreachable broker or a topic that could not be created.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="logger"/> is <see langword="null"/>: the run has no
-    /// other place to report a failure.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="configuration"/>, <paramref name="logger"/> or
+    /// <paramref name="admin"/> is <see langword="null"/>: an error of the program, not a failure of the
+    /// run.</exception>
     public static Task<int> ProvisionTopics(
         IConfiguration configuration,
         ILogger logger,
         Action<AdminConfigurator> admin
     )
     {
+        ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(admin);
 
         return AdminInfrastructureContext.ProvisionTopics(configuration, logger, admin);
     }

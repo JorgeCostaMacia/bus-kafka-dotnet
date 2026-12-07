@@ -17,12 +17,13 @@ internal static class AdminLogger
     /// it, or with the declared count when a read after the creation did not find it yet.</summary>
     /// <param name="logger">The program's logger.</param>
     /// <param name="topic">The topic.</param>
-    /// <param name="partitions">The partition count.</param>
+    /// <param name="partitions">The partition count, or <see langword="null"/> when it is not known: the topic was
+    /// declared with the broker's default count and the read did not find it yet.</param>
     /// <param name="replicationFactor">The replication factor, or <see langword="null"/> when it is not known.</param>
     public static void TopicCreated(
         ILogger logger,
         string topic,
-        int partitions,
+        int? partitions,
         int? replicationFactor
     )
     {
@@ -151,8 +152,10 @@ internal static class AdminLogger
         }
     }
 
-    /// <summary>Logs a message of the Kafka client itself at <see cref="LogLevel.Debug"/>: the run reports the
-    /// client's errors through its error handler, so these messages only help to debug a connection.</summary>
+    /// <summary>Logs a message of the Kafka client itself at <see cref="LogLevel.Debug"/>, with the client's own
+    /// severity in <c>KafkaLevel</c>: the run reports the client's errors through its error handler, so these
+    /// messages only help to debug a connection. The client calls it from its own threads, so it does nothing when
+    /// the logger does not log <see cref="LogLevel.Debug"/>.</summary>
     /// <param name="logger">The program's logger.</param>
     /// <param name="log">The client's message.</param>
     public static void KafkaLog(
@@ -160,8 +163,14 @@ internal static class AdminLogger
         LogMessage log
     )
     {
+        if (!logger.IsEnabled(LogLevel.Debug))
+        {
+            return;
+        }
+
         using (LogContext.Push(
             new PropertyEnricher("KafkaName", log.Name),
+            new PropertyEnricher("KafkaLevel", log.Level),
             new PropertyEnricher("KafkaFacility", log.Facility),
             new PropertyEnricher("KafkaMessage", log.Message)))
         {
