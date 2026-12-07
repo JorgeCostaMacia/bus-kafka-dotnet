@@ -1,5 +1,6 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 
 namespace JorgeCostaMacia.Bus.Kafka.Infrastructure;
 
@@ -16,33 +17,44 @@ internal interface IBrokerProbe
 /// The broker probe over the shared producer's connections: a dependent admin client — no connection of its
 /// own — describes the cluster. The client sends <em>all brokers down</em> but no signal when they come back,
 /// so a health that only traffic set up again would stay down on a service with no traffic; the health
-/// check probes while it is down.
+/// check probes while the brokers are not known to be up. A probe after the producer's disposal reports the
+/// brokers unreachable.
 /// </summary>
 internal sealed class BrokerProbe : IBrokerProbe, IDisposable
 {
     private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(5);
 
+    private readonly Producer _producer;
     private readonly Lazy<IAdminClient> _admin;
 
-    /// <summary>Creates the probe over the shared producer, whose handle the admin client borrows.</summary>
-    /// <param name="producer">The shared Kafka producer.</param>
-    public BrokerProbe(IProducer<Null, byte[]> producer)
+    /// <summary>Creates the probe over the producer gate, whose client's handle the admin client borrows.</summary>
+    /// <param name="producer">The producer gate.</param>
+    public BrokerProbe(Producer producer)
     {
+        _producer = producer;
         _admin = new Lazy<IAdminClient>(() => new DependentAdminClientBuilder(producer.Handle).Build());
     }
 
     /// <inheritdoc />
     public async Task<bool> Reaches(CancellationToken cancellationToken)
     {
+        if (_producer.IsDisposed)
+        {
+            return false;
+        }
+
         try
         {
-            DescribeClusterResult cluster = await _admin.Value
-                .DescribeClusterAsync(new DescribeClusterOptions { RequestTimeout = _timeout })
+            // the admin client is built outside the gate (the handle takes the gate itself); the request starts
+            // under it, so the producer's dispose cannot free the handle in the middle of the start.
+            IAdminClient admin = _admin.Value;
+            DescribeClusterResult cluster = await _producer
+                .Start(() => admin.DescribeClusterAsync(new DescribeClusterOptions { RequestTimeout = _timeout }))
                 .WaitAsync(cancellationToken);
 
             return cluster.Nodes.Count > 0;
         }
-        catch (KafkaException)
+        catch (Exception exception) when (exception is KafkaException or ObjectDisposedException)
         {
             return false;
         }

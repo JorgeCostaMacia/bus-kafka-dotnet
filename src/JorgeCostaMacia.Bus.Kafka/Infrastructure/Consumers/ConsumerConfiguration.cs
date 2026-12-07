@@ -1,3 +1,4 @@
+using System.Text;
 using Confluent.Kafka;
 
 namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
@@ -37,7 +38,8 @@ public sealed record ConsumerConfiguration
     /// default (5000).</summary>
     public int? AutoCommitIntervalMs { get; init; }
 
-    /// <summary>Auto-create topics, or <see langword="null"/> for the default.</summary>
+    /// <summary>Auto-create a missing topic on subscribe, or <see langword="null"/> for the default
+    /// (false).</summary>
     public bool? AllowAutoCreateTopics { get; init; }
 
     /// <summary>Offset reset behavior, or <see langword="null"/> for the default.</summary>
@@ -68,7 +70,8 @@ public sealed record ConsumerConfiguration
     /// <summary>Client id, or <see langword="null"/> for the default (machine name).</summary>
     public string? ClientId { get; init; }
 
-    /// <summary>Static group instance id, or <see langword="null"/> for the default (machine name).</summary>
+    /// <summary>Static group instance id, or <see langword="null"/> for the default (machine name). It must be unique
+    /// per replica and stable across its restarts; an empty value turns static membership off.</summary>
     public string? GroupInstanceId { get; init; }
 
     /// <summary>Minimum messages the client prefetches per partition, or <see langword="null"/> for the default
@@ -128,11 +131,20 @@ public sealed record ConsumerConfiguration
             RetryBackoffMaxMs = RetryBackoffMaxMs ?? ConsumerConfigurationDefaults.RetryBackoffMaxMs,
             ClientId = ClientId ?? ConsumerConfigurationDefaults.ClientId,
             GroupId = groupId,
-            GroupInstanceId = GroupInstanceId ?? ConsumerConfigurationDefaults.GroupInstanceId,
+            GroupInstanceId = GroupInstanceId switch
+            {
+                null => ConsumerConfigurationDefaults.GroupInstanceId,
+                "" => null,
+                string id => id
+            },
             QueuedMinMessages = QueuedMinMessages ?? ConsumerConfigurationDefaults.QueuedMinMessages,
             QueuedMaxMessagesKbytes = QueuedMaxMessagesKbytes ?? ConsumerConfigurationDefaults.QueuedMaxMessagesKbytes,
             StatisticsIntervalMs = StatisticsIntervalMs,
             Debug = Debug,
             LogConnectionClose = LogConnectionClose
         };
+
+    /// <summary>Prints the settings with the SASL password hidden, so that a logged configuration does not leak
+    /// it.</summary>
+    private bool PrintMembers(StringBuilder builder) => ConfigurationPrinter.Print(this, builder);
 }

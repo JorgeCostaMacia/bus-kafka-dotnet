@@ -13,6 +13,9 @@ namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 public sealed class TopicConfigurator
 {
     private const int MaxPartitions = 100000;
+
+    // Kafka's own limit on a topic name; a declaration with park leaves room for the longest suffix.
+    private const int MaxNameLength = 249;
     private const string ErrorTopicSuffix = ".error";
     private const string FaultTopicSuffix = ".fault";
 
@@ -35,8 +38,8 @@ public sealed class TopicConfigurator
     /// the broker's default partition count. Set it when a service consumes the topic, so a park does not need a
     /// permission to create topics.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
-    /// <exception cref="InvalidOperationException">The name is blank, the partition count is out of range, or the
-    /// topic is already declared.</exception>
+    /// <exception cref="InvalidOperationException">The name is blank or not a valid Kafka topic name, the partition
+    /// count is out of range, or the topic is already declared.</exception>
     public TopicConfigurator AddCommand<TCommand>(
         string topic,
         int partitions,
@@ -54,8 +57,8 @@ public sealed class TopicConfigurator
     /// the broker's default partition count. Set it when a service subscribes to the topic, so a park does not need
     /// a permission to create topics.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
-    /// <exception cref="InvalidOperationException">The name is blank, the partition count is out of range, or the
-    /// topic is already declared.</exception>
+    /// <exception cref="InvalidOperationException">The name is blank or not a valid Kafka topic name, the partition
+    /// count is out of range, or the topic is already declared.</exception>
     public TopicConfigurator AddEvent<TEvent>(
         string topic,
         int partitions,
@@ -80,6 +83,8 @@ public sealed class TopicConfigurator
             throw new InvalidOperationException("A topic to create has a blank name.");
         }
 
+        CheckName(topic, park);
+
         // the client rejects any other count, and with it the whole batch of the request.
         if (partitions != -1 && (partitions < 1 || partitions > MaxPartitions))
         {
@@ -96,6 +101,39 @@ public sealed class TopicConfigurator
         }
 
         return this;
+    }
+
+    /// <summary>
+    /// Checks a name against Kafka's rules, which the broker would apply to the whole batch of the request:
+    /// ASCII letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, not <c>.</c> or <c>..</c>, and at most 249
+    /// characters — the park suffix included when the declaration asks for the park topics.
+    /// </summary>
+    /// <param name="topic">The Kafka topic.</param>
+    /// <param name="park">Whether the park topics are declared too.</param>
+    private static void CheckName(
+        string topic,
+        bool park
+    )
+    {
+        bool valid = topic is not ("." or "..")
+            && topic.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-');
+
+        if (!valid)
+        {
+            throw new InvalidOperationException(
+                $"'{topic}' is not a valid topic name; use ASCII letters, digits, '.', '_' and '-'.");
+        }
+
+        int maxLength = park
+            ? MaxNameLength - Math.Max(ErrorTopicSuffix.Length, FaultTopicSuffix.Length)
+            : MaxNameLength;
+
+        if (topic.Length > maxLength)
+        {
+            throw new InvalidOperationException(
+                $"'{topic}' has {topic.Length} characters; a topic name has at most {maxLength}"
+                + (park ? " when its park topics are declared." : "."));
+        }
     }
 
     /// <summary>Records one topic, rejecting a name that is already declared.</summary>

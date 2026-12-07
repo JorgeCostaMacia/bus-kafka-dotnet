@@ -64,6 +64,28 @@ public sealed class KafkaLoggerTests
     }
 
     [Fact]
+    public void Log_AConnectionFailureAtError_IsCappedAtWarning()
+    {
+        // a FAIL log is one broker connection that failed: the client reconnects on its own, and an outage of
+        // every broker comes once more as the AllBrokersDown error.
+        RecordingLogger<KafkaLoggerTests> logger = new RecordingLogger<KafkaLoggerTests>();
+
+        KafkaLogger.Log(logger, new LogMessage("client", SyslogLevel.Error, "FAIL", "Connection refused"));
+
+        Assert.Equal(LogLevel.Warning, Assert.Single(logger.Logged).Level);
+    }
+
+    [Fact]
+    public void Log_AConnectionFailureBelowWarning_PassesTheSeverityThrough()
+    {
+        RecordingLogger<KafkaLoggerTests> logger = new RecordingLogger<KafkaLoggerTests>();
+
+        KafkaLogger.Log(logger, new LogMessage("client", SyslogLevel.Info, "FAIL", "Disconnected"));
+
+        Assert.Equal(LogLevel.Information, Assert.Single(logger.Logged).Level);
+    }
+
+    [Fact]
     public void Log_AtTheEmergencyFacility_IsAlsoCappedAtError()
     {
         RecordingLogger<KafkaLoggerTests> logger = new RecordingLogger<KafkaLoggerTests>();

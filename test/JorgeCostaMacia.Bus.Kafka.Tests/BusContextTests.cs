@@ -1,7 +1,9 @@
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Domain;
+using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Errors;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Faults;
+using JorgeCostaMacia.Bus.Kafka.Domain.Events;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Faults;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
@@ -17,6 +19,22 @@ namespace JorgeCostaMacia.Bus.Kafka.Tests;
 
 public sealed class BusContextTests
 {
+    private sealed class OtherCommandHandler : CommandHandler<TestCommand>
+    {
+        public override Task Handle(
+            CommandContext<TestCommand> context,
+            CancellationToken cancellationToken = default
+        ) => Task.CompletedTask;
+    }
+
+    private sealed class AuditSubscriber : EventSubscriber<TestEvent>
+    {
+        public override Task Handle(
+            EventContext<TestEvent> context,
+            CancellationToken cancellationToken = default
+        ) => Task.CompletedTask;
+    }
+
     private static IConfiguration Configuration(
         bool producer = true,
         bool consumer = false,
@@ -78,7 +96,9 @@ public sealed class BusContextTests
 
         services.AddBusContext(Configuration(), _ => { });
 
-        Assert.Contains(services, e => e.ServiceType == typeof(IProducer<Null, byte[]>));
+        // the client lives only inside the gate: nothing else can use it after the gate disposed it.
+        Assert.Contains(services, e => e.ServiceType == typeof(Producer));
+        Assert.DoesNotContain(services, e => e.ServiceType == typeof(IProducer<Null, byte[]>));
         Assert.Contains(services, e => e.ServiceType == typeof(IProducer));
         Assert.Contains(
             services,
@@ -185,12 +205,87 @@ public sealed class BusContextTests
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
             () => new ServiceCollection().AddBusContext(
                 Configuration(consumer: true),
+                producer => producer.AddCommand<TestCommand>("orders").AddEvent<TestEvent>("orders.created"),
+                consumer => consumer
+                    .AddCommandHandler<TestCommand, TestCommandHandler>("orders.handler")
+                    .AddEventSubscriber<TestEvent, TestEventSubscriber>("orders.handler")));
+
+        Assert.Equal(
+            "Consumer group id 'orders.handler' is already registered; give each handler its own group id.",
+            exception.Message);
+    }
+
+    [Fact]
+    public void AddCommandHandler_TheSameHandlerTwice_Throws()
+    {
+        // the second registration would share the first one's scoped error and fault handlers.
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddBusContext(
+                Configuration(consumer: true),
                 producer => producer.AddCommand<TestCommand>("orders"),
                 consumer => consumer
                     .AddCommandHandler<TestCommand, TestCommandHandler>("orders.handler")
-                    .AddCommandHandler<TestCommand, TestCommandHandler>("orders.handler")));
+                    .AddCommandHandler<TestCommand, TestCommandHandler>("orders.other.handler")));
 
-        Assert.Contains("orders.handler", exception.Message);
+        Assert.Contains("is already registered for", exception.Message);
+    }
+
+    [Fact]
+    public void AddCommandHandler_ASecondHandlerOfACommand_Throws()
+    {
+        // a command is an order to one receiver: two handlers would each do it.
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddBusContext(
+                Configuration(consumer: true),
+                producer => producer.AddCommand<TestCommand>("orders"),
+                consumer => consumer
+                    .AddCommandHandler<TestCommand, TestCommandHandler>("orders.handler")
+                    .AddCommandHandler<TestCommand, OtherCommandHandler>("orders.other.handler")));
+
+        Assert.Contains("already has a handler; a command has one handler.", exception.Message);
+    }
+
+    [Fact]
+    public void AddEventSubscriber_TwoSubscribersOfAnEvent_RegistersBoth()
+    {
+        // an event has many subscribers, each with its own group id.
+        ServiceCollection services = new ServiceCollection();
+
+        services.AddBusContext(
+            Configuration(consumer: true),
+            producer => producer.AddEvent<TestEvent>("orders.created"),
+            consumer => consumer
+                .AddEventSubscriber<TestEvent, TestEventSubscriber>("billing.on.orders.created.subscriber")
+                .AddEventSubscriber<TestEvent, AuditSubscriber>("audit.on.orders.created.subscriber"));
+
+        Assert.Equal(3, services.Count(e => e.ServiceType == typeof(IHostedService)));
+    }
+
+    [Fact]
+    public void AddEventSubscriber_TheSameSubscriberTwice_Throws()
+    {
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddBusContext(
+                Configuration(consumer: true),
+                producer => producer.AddEvent<TestEvent>("orders.created"),
+                consumer => consumer
+                    .AddEventSubscriber<TestEvent, TestEventSubscriber>("billing.on.orders.created.subscriber")
+                    .AddEventSubscriber<TestEvent, TestEventSubscriber>("billing2.on.orders.created.subscriber")));
+
+        Assert.Contains("is already registered for", exception.Message);
+    }
+
+    [Fact]
+    public void AddBusContext_Twice_Throws()
+    {
+        // a second call would register a second producer and a second set of workers.
+        ServiceCollection services = new ServiceCollection();
+        services.AddBusContext(Configuration(), _ => { });
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => services.AddBusContext(Configuration(), _ => { }));
+
+        Assert.Equal("AddBusContext is already called; register the bus once.", exception.Message);
     }
 
     [Fact]

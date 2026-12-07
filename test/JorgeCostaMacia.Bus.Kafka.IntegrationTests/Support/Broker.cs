@@ -253,6 +253,39 @@ internal static class Broker
         cancellationToken.ThrowIfCancellationRequested();
     }
 
+    /// <summary>Sets the <c>max.message.bytes</c> of a topic, and awaits the admin round-trip — the lane that comes
+    /// back in the rewind test.</summary>
+    /// <param name="configuration">The bus configuration carrying the mapped bootstrap.</param>
+    /// <param name="topic">The topic to change.</param>
+    /// <param name="maxMessageBytes">The new per-topic message-size cap.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    public static async Task SetMaxMessageBytesAsync(
+        IConfiguration configuration,
+        string topic,
+        int maxMessageBytes,
+        CancellationToken cancellationToken
+    )
+    {
+        using IAdminClient admin = Admin(configuration);
+
+        await admin.IncrementalAlterConfigsAsync(
+            new Dictionary<ConfigResource, List<ConfigEntry>>()
+            {
+                [new ConfigResource() { Type = ResourceType.Topic, Name = topic }] = new List<ConfigEntry>()
+                {
+                    new ConfigEntry()
+                    {
+                        Name = "max.message.bytes",
+                        Value = maxMessageBytes.ToString(CultureInfo.InvariantCulture),
+                        IncrementalOperation = AlterConfigOpType.Set
+                    }
+                }
+            },
+            new IncrementalAlterConfigsOptions() { RequestTimeout = _adminTimeout });
+
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
     /// <summary>Reads a header's text from a parked delivery — the bus writes the <c>jcm-error-*</c> headers as UTF-8
     /// bytes, so the last value under the key is decoded as UTF-8.</summary>
     /// <param name="result">The parked delivery.</param>

@@ -20,7 +20,9 @@ public sealed class BusLoggerDescriptionsTests
         ["ProduceFailed"] = "The produce failed; handed to the fault handler.",
         ["DeliveryBuried"]
             = "The delivery is not parked and not acked; the next commit on its partition buries it — restart before that for a redelivery, or re-inject from the topic.",
-        ["ScheduleFailed"] = "The scheduling failed; handed to the fault handler.",
+        ["ScheduleFailed"] = "The scheduling failed; the delivery is rewound for a redelivery.",
+        ["DeliveryRewound"]
+            = "The delivery is not parked; it is rewound to its offset and consumed again after a backoff.",
         ["RetrySchedulerMissing"] = "No retry scheduler is registered; parked to the error topic as terminal.",
         ["HandedToFaultHandler"] = "The envelope is unreadable; handed to the fault handler.",
         ["EscalatedToFaultHandler"] = "The error handler failed; escalated to the fault handler.",

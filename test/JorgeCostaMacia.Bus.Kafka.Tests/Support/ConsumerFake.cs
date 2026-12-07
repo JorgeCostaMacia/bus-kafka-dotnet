@@ -9,11 +9,13 @@ namespace JorgeCostaMacia.Bus.Kafka.Tests.Support;
 /// consumer waiting for the next message). <see cref="Drained"/> completes when the loop asks for a
 /// message after the queue is empty — which only happens once every fed delivery has been fully
 /// processed (consumed, handled and its offset decided), so a test can await it, stop the worker and
-/// assert. Records the stored offsets (the acks) and the close/dispose.
+/// assert. Records the stored offsets (the acks), the seeks and the close/dispose; a seek hands the
+/// delivery at that offset out again on the next consume, as the real client does.
 /// </summary>
 internal sealed class ConsumerFake : IConsumer
 {
-    private readonly Queue<ConsumeResult<Ignore, byte[]>> _pending;
+    private readonly LinkedList<ConsumeResult<Ignore, byte[]>> _pending;
+    private readonly List<ConsumeResult<Ignore, byte[]>> _handedOut = new List<ConsumeResult<Ignore, byte[]>>();
     private readonly TaskCompletionSource _drained = new TaskCompletionSource(
         TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _ended = new TaskCompletionSource(
@@ -24,11 +26,24 @@ internal sealed class ConsumerFake : IConsumer
     /// <param name="deliveries">The deliveries handed to the loop, oldest first.</param>
     public ConsumerFake(params ConsumeResult<Ignore, byte[]>[] deliveries)
     {
-        _pending = new Queue<ConsumeResult<Ignore, byte[]>>(deliveries);
+        _pending = new LinkedList<ConsumeResult<Ignore, byte[]>>(deliveries);
     }
 
     /// <summary>The offsets stored (acked) by the loop, in order.</summary>
     public List<TopicPartitionOffset> Stored { get; } = new List<TopicPartitionOffset>();
+
+    /// <summary>The offsets the loop sought back to (the rewinds), in order.</summary>
+    public List<TopicPartitionOffset> Seeks { get; } = new List<TopicPartitionOffset>();
+
+    /// <summary>The name of the thread of every consume, in order.</summary>
+    public List<string?> ConsumeThreads { get; } = new List<string?>();
+
+    /// <summary>When set, invoked on the loop's thread just before a delivery is handed out — the
+    /// stop-as-the-delivery-arrives seam.</summary>
+    public Action? BeforeHandOut { get; set; }
+
+    /// <summary>When set, thrown ONCE by the next seek — a partition revoked meanwhile.</summary>
+    public Exception? SeekFailure { get; set; }
 
     /// <summary>The topic the loop subscribed to.</summary>
     public string? SubscribedTopic { get; private set; }
@@ -82,6 +97,8 @@ internal sealed class ConsumerFake : IConsumer
     /// <inheritdoc />
     public ConsumeResult<Ignore, byte[]> Consume(CancellationToken cancellationToken)
     {
+        ConsumeThreads.Add(Thread.CurrentThread.Name);
+
         if (FirstConsumeFailure is not null)
         {
             ConsumeException failure = FirstConsumeFailure;
@@ -90,9 +107,14 @@ internal sealed class ConsumerFake : IConsumer
             throw failure;
         }
 
-        if (_pending.Count > 0)
+        if (_pending.First is not null)
         {
-            return _pending.Dequeue();
+            ConsumeResult<Ignore, byte[]> next = _pending.First.Value;
+            _pending.RemoveFirst();
+            _handedOut.Add(next);
+            BeforeHandOut?.Invoke();
+
+            return next;
         }
 
         _drained.TrySetResult();
@@ -136,6 +158,21 @@ internal sealed class ConsumerFake : IConsumer
         }
 
         Stored.Add(result.TopicPartitionOffset);
+    }
+
+    /// <inheritdoc />
+    public void Seek(TopicPartitionOffset offset)
+    {
+        if (SeekFailure is not null)
+        {
+            Exception failure = SeekFailure;
+            SeekFailure = null;
+
+            throw failure;
+        }
+
+        Seeks.Add(offset);
+        _pending.AddFirst(_handedOut.Last(delivery => delivery.TopicPartitionOffset == offset));
     }
 
     /// <inheritdoc />

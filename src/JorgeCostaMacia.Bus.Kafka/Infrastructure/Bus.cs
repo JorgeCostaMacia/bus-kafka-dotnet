@@ -130,7 +130,7 @@ internal sealed class Bus : IBus
     }
 
     /// <summary>Produces a batch, each with a fresh envelope, to their topics — enqueued in order and awaited
-    /// together.</summary>
+    /// together. A message that fails does not stop the others: a failed batch can be partly delivered.</summary>
     private async Task Produce<TMessage>(
         IEnumerable<TMessage> messages,
         CancellationToken cancellationToken
@@ -139,7 +139,7 @@ internal sealed class Bus : IBus
         => await _producer.Produce(messages.Select(message => Pair(message)).ToList(), cancellationToken);
 
     /// <summary>Produces a batch continuing an inbound flow to their topics — enqueued in order and awaited
-    /// together.</summary>
+    /// together. A message that fails does not stop the others: a failed batch can be partly delivered.</summary>
     private async Task Produce<TMessage>(
         IEnumerable<TMessage> messages,
         ITransport transport,
@@ -181,7 +181,7 @@ internal sealed class Bus : IBus
         Headers headers = new Headers()
         {
             { TransportHeaders.MessageId, TransportHeaders.ToHeader(messageId) },
-            { TransportHeaders.MessageType, TransportHeaders.ToHeader(type.FullName ?? type.Name) },
+            { TransportHeaders.MessageType, TransportHeaders.ToHeader(type.ToString()) },
             { TransportHeaders.MessageDestinationAddress, TransportHeaders.ToHeader(topic) },
             { TransportHeaders.MessageOccurredAt, TransportHeaders.ToHeader(occurredAt) },
             { TransportHeaders.ConversationId, TransportHeaders.ToHeader(messageId) },
@@ -209,7 +209,9 @@ internal sealed class Bus : IBus
     /// <paramref name="transport"/>, the message-level fields are re-stamped for this hop (new id/type/
     /// occurred-at, origin = the inbound destination, destination = this message's topic, domain
     /// trace from the message), and the conversation is carried over unchanged; the retry counter is
-    /// re-stamped to zero — a continuation is a new message with its own retry budget.
+    /// re-stamped to zero — a continuation is a new message with its own retry budget. A failure that a
+    /// park stamped on the inbound envelope (a delivery re-injected from <c>.error</c>) is removed: the
+    /// continuation has not failed.
     /// </summary>
     private Message<Null, byte[]> Prepare<TMessage>(
         string topic,
@@ -229,11 +231,12 @@ internal sealed class Bus : IBus
 
         Headers headers = inbound.CloneHeaders();
 
+        TransportHeaders.StripError(headers);
         TransportHeaders.Restamp(headers, TransportHeaders.MessageId, TransportHeaders.ToHeader(messageId));
         TransportHeaders.Restamp(
             headers,
             TransportHeaders.MessageType,
-            TransportHeaders.ToHeader(type.FullName ?? type.Name));
+            TransportHeaders.ToHeader(type.ToString()));
         TransportHeaders.Restamp(
             headers,
             TransportHeaders.MessageOriginAddress,

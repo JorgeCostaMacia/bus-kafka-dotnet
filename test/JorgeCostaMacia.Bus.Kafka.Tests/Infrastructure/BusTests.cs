@@ -55,7 +55,7 @@ public sealed class BusTests
 
         (string topic, Message<Null, byte[]> message) = Assert.Single(_producer.Produced);
         Assert.Equal("orders", topic);
-        Assert.Equal(typeof(TestCommand).FullName, Header(message, TransportHeaders.MessageType));
+        Assert.Equal(typeof(TestCommand).ToString(), Header(message, TransportHeaders.MessageType));
         Assert.Equal("orders", Header(message, TransportHeaders.MessageDestinationAddress));
         Assert.Null(Header(message, TransportHeaders.MessageOriginAddress));
         Assert.Equal("orders", Header(message, TransportHeaders.ConversationAddress));
@@ -90,6 +90,7 @@ public sealed class BusTests
             { TransportHeaders.AggregateConsumers, "old"u8.ToArray() },
             { TransportHeaders.RetryCount, "2"u8.ToArray() }
         };
+        TransportHeaders.StampError(inbound, new InvalidOperationException("boom"), "orders.handler");
 
         Transport transport = new Transport(
             inbound.ToImmutableList(),
@@ -115,9 +116,15 @@ public sealed class BusTests
         Assert.Equal("payments", Header(produced, TransportHeaders.MessageDestinationAddress));
         Assert.Equal("0", Header(produced, TransportHeaders.RetryCount));
         Assert.NotEqual(inboundMessageId, GuidHeader(produced, TransportHeaders.MessageId));
-        Assert.Equal(typeof(TestEvent).FullName, Header(produced, TransportHeaders.MessageType));
+        Assert.Equal(typeof(TestEvent).ToString(), Header(produced, TransportHeaders.MessageType));
         Assert.Equal(message.AggregateId, GuidHeader(produced, TransportHeaders.AggregateId));
         Assert.Equal("g1", Header(produced, TransportHeaders.AggregateConsumers));
+
+        // the failure of the delivery that is continued is not the failure of the new message.
+        Assert.Null(Header(produced, TransportHeaders.ErrorType));
+        Assert.Null(Header(produced, TransportHeaders.ErrorMessage));
+        Assert.Null(Header(produced, TransportHeaders.ErrorGroupId));
+        Assert.Null(Header(produced, TransportHeaders.ErrorOccurredAt));
     }
 
     [Fact]

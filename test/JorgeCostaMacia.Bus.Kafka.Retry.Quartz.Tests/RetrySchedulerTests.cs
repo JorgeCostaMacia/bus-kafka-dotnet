@@ -149,6 +149,33 @@ public sealed class RetrySchedulerTests
     }
 
     [Fact]
+    public async Task Schedule_AFailedDelivery_StatesItsMisfireInstructionAndNoRetryPolicy()
+    {
+        // a fire missed while the scheduler was down runs at once with the repetitions it still had, whatever the
+        // scheduler's default misfire handling; and no Quartz retry policy adds produces between the repetitions.
+        Guid messageId = Guid.NewGuid();
+        ISchedulerFactory factory = Factory();
+
+        await new RetryScheduler(factory).Schedule(
+            Topic,
+            GroupId,
+            "body"u8.ToArray(),
+            Headers(messageId, 0),
+            _scheduledAt,
+            TestContext.Current.CancellationToken);
+
+        IScheduler scheduler = await factory.GetScheduler(TestContext.Current.CancellationToken);
+        ISimpleTrigger trigger = Assert.IsAssignableFrom<ISimpleTrigger>(Assert.Single(
+            await scheduler.GetTriggersOfJob(
+                new JobKey($"{GroupId}:{messageId}:0", Topic),
+                TestContext.Current.CancellationToken)));
+
+        Assert.Equal(SimpleTriggerMisfireInstruction.NowWithExistingCount, trigger.MisfireInstruction);
+        Assert.NotNull(trigger.RetryPolicy);
+        Assert.Equal(0, trigger.RetryPolicy.MaxAttempts);
+    }
+
+    [Fact]
     public async Task Schedule_AFailedDelivery_RepeatsTheTriggerEveryFiveMinutesUpToMaxAttempts()
     {
         // the produce re-executions ARE the trigger's own repetitions — a failed produce has

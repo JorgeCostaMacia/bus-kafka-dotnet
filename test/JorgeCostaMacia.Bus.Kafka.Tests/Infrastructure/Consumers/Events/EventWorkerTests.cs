@@ -16,7 +16,6 @@ public sealed class EventWorkerTests
     private readonly ProducerFake _producer = new ProducerFake();
     private readonly RetrySchedulerFake _scheduler = new RetrySchedulerFake();
     private readonly LifetimeFake _lifetime = new LifetimeFake();
-    private readonly BusHealth _health = new BusHealth();
     private readonly RecordingEventSubscriber _subscriber = new RecordingEventSubscriber();
 
     private EventWorker<TestEvent, RecordingEventSubscriber> Worker(
@@ -48,11 +47,14 @@ public sealed class EventWorkerTests
             provider.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<EventWorker<TestEvent, RecordingEventSubscriber>>.Instance,
             _lifetime,
-            _health,
             new StartupGate(8),
             new StartupSignal(),
             Deliveries.Topic,
-            Deliveries.GroupId);
+            Deliveries.GroupId)
+        {
+            RewindDelay = TimeSpan.FromMilliseconds(10),
+            ConsumeRetryDelay = TimeSpan.FromMilliseconds(10)
+        };
     }
 
     private async Task Drive(

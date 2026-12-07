@@ -21,6 +21,7 @@ public sealed class KafkaClientCallbacksTests
         // losing every broker is what the readiness probe exists to report; it is not fatal, so the
         // process must stay up and let the client reconnect.
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ProducerBuilderProbe probe = (ProducerBuilderProbe)Wire(new ProducerBuilderProbe(), health, lifetime);
 
@@ -35,6 +36,7 @@ public sealed class KafkaClientCallbacksTests
     {
         // a fatal client never recovers, so running on would mean a process that is up and deaf.
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ProducerBuilderProbe probe = (ProducerBuilderProbe)Wire(new ProducerBuilderProbe(), health, lifetime);
 
@@ -49,6 +51,7 @@ public sealed class KafkaClientCallbacksTests
         // the common case: a transient, non-fatal, single-broker error the client retries by itself.
         // Flipping readiness down here would make every blip look like an outage.
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ProducerBuilderProbe probe = (ProducerBuilderProbe)Wire(new ProducerBuilderProbe(), health, lifetime);
 
@@ -63,6 +66,7 @@ public sealed class KafkaClientCallbacksTests
     {
         // the two reactions are independent ifs, not a chain, so an error that is both must do both.
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ProducerBuilderProbe probe = (ProducerBuilderProbe)Wire(new ProducerBuilderProbe(), health, lifetime);
 
@@ -91,6 +95,7 @@ public sealed class KafkaClientCallbacksTests
         // the two overloads are hand-written twins (the builders share no base exposing the setters),
         // so the consumer's wiring is asserted separately: dropping a handler from one is invisible.
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ConsumerBuilderProbe probe = new ConsumerBuilderProbe();
 
@@ -105,6 +110,7 @@ public sealed class KafkaClientCallbacksTests
     public void WithClientCallbacks_AFatalAllBrokersDownOnAConsumer_FlipsHealthDownAndStops()
     {
         BusHealth health = new BusHealth();
+        health.Up();
         LifetimeFake lifetime = new LifetimeFake();
         ConsumerBuilderProbe probe = new ConsumerBuilderProbe();
         probe.WithClientCallbacks(NullLogger<KafkaClientCallbacksTests>.Instance, health, lifetime);

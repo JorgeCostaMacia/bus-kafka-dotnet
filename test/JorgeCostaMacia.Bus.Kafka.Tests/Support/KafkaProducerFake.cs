@@ -30,6 +30,28 @@ internal sealed class KafkaProducerFake : IProducer<Null, byte[]>
     /// <summary>An exception to fail the flush with, or <see langword="null"/> to succeed.</summary>
     public Exception? FlushFailure { get; set; }
 
+    /// <summary>When set, a produce is enqueued but its delivery report does not arrive until
+    /// <see cref="CompletePending"/> — a broker that has not acked yet.</summary>
+    public bool Pending { get; set; }
+
+    /// <summary>The number of times <see cref="Flush(TimeSpan)"/> was called — the flush of the dispose.</summary>
+    public int TimedFlushes { get; private set; }
+
+    /// <summary>The number of times the wrapped producer was disposed.</summary>
+    public int Disposals { get; private set; }
+
+    private readonly List<TaskCompletionSource<DeliveryResult<Null, byte[]>>> _pending
+        = new List<TaskCompletionSource<DeliveryResult<Null, byte[]>>>();
+
+    /// <summary>Delivers the reports of every pending produce.</summary>
+    public void CompletePending()
+    {
+        foreach (TaskCompletionSource<DeliveryResult<Null, byte[]>> report in _pending)
+        {
+            report.TrySetResult(new DeliveryResult<Null, byte[]>());
+        }
+    }
+
     /// <inheritdoc />
     public Task<DeliveryResult<Null, byte[]>> ProduceAsync(
         string topic,
@@ -43,6 +65,16 @@ internal sealed class KafkaProducerFake : IProducer<Null, byte[]>
         }
 
         Produced.Add((topic, message));
+
+        if (Pending)
+        {
+            TaskCompletionSource<DeliveryResult<Null, byte[]>> report
+                = new TaskCompletionSource<DeliveryResult<Null, byte[]>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending.Add(report);
+
+            return report.Task;
+        }
 
         return Task.FromResult(new DeliveryResult<Null, byte[]>
         {
@@ -65,7 +97,11 @@ internal sealed class KafkaProducerFake : IProducer<Null, byte[]>
     }
 
     /// <inheritdoc />
-    public void Dispose() => Disposed = true;
+    public void Dispose()
+    {
+        Disposed = true;
+        Disposals++;
+    }
 
     public Task<DeliveryResult<Null, byte[]>> ProduceAsync(
         TopicPartition topicPartition,
@@ -87,7 +123,17 @@ internal sealed class KafkaProducerFake : IProducer<Null, byte[]>
 
     public int Poll(TimeSpan timeout) => throw new NotSupportedException();
 
-    public int Flush(TimeSpan timeout) => throw new NotSupportedException();
+    public int Flush(TimeSpan timeout)
+    {
+        TimedFlushes++;
+
+        if (FlushFailure is not null)
+        {
+            throw FlushFailure;
+        }
+
+        return 0;
+    }
 
     public void InitTransactions(TimeSpan timeout) => throw new NotSupportedException();
 

@@ -51,7 +51,7 @@ public sealed class TopicProvisionerTests
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(4, run.Broker.Topics[Place]);
-        Assert.Contains($"created {Place} (4 partitions)", run.Lines);
+        Assert.Contains($"created {Place} (4 partitions, replication 1)", run.Lines);
         Assert.True(run.Broker.Disposed);
     }
 
@@ -63,7 +63,7 @@ public sealed class TopicProvisionerTests
         Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
 
         Assert.Equal(0, run.ExitCode);
-        Assert.Contains($"exists {Place} (4 partitions)", run.Lines);
+        Assert.Contains($"exists {Place} (4 partitions, replication 1)", run.Lines);
         Assert.Empty(broker.CreateRequests);
     }
 
@@ -76,7 +76,7 @@ public sealed class TopicProvisionerTests
 
         Assert.Equal(0, run.ExitCode);
         Assert.Equal(8, broker.Topics[Place]);
-        Assert.Contains($"exists {Place} (8 partitions, declared 4)", run.Lines);
+        Assert.Contains($"exists {Place} (8 partitions, replication 1, declared 4)", run.Lines);
         Assert.Empty(broker.CreateRequests);
     }
 
@@ -87,7 +87,7 @@ public sealed class TopicProvisionerTests
 
         Run run = await Provision(topics => topics.AddEvent<TestEvent>(Placed, -1, park: false), broker);
 
-        Assert.Contains($"exists {Placed} (8 partitions)", run.Lines);
+        Assert.Contains($"exists {Placed} (8 partitions, replication 1)", run.Lines);
     }
 
     [Fact]
@@ -243,6 +243,87 @@ public sealed class TopicProvisionerTests
         Assert.Equal(1, run.ExitCode);
         Assert.Equal("failed: the broker rejected the credentials: SASL authentication error", Assert.Single(run.Lines));
         Assert.True(broker.Disposed);
+    }
+
+    [Fact]
+    public async Task Provision_ReplicationOneOnAClusterOfThreeBrokers_WarnsForEachTopicAndReturns0()
+    {
+        // the replication factor is the broker's: the run reports it, and warns when one broker loss loses messages.
+        TopicRepositoryFake broker = new TopicRepositoryFake(
+            topics: new Dictionary<string, int>() { [Placed] = 4 },
+            brokers: 3,
+            replicationFactor: 1);
+
+        Run run = await Provision(
+            topics => topics
+                .AddEvent<TestEvent>(Placed, 4, park: false)
+                .AddCommand<TestCommand>(Place, 4, park: false),
+            broker);
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains($"warning {Placed}: replication factor 1 on a cluster of 3 brokers", run.Lines);
+        Assert.Contains($"created {Place} (4 partitions, replication 1)", run.Lines);
+        Assert.Contains($"warning {Place}: replication factor 1 on a cluster of 3 brokers", run.Lines);
+        Assert.Equal("1 created, 1 existed, 0 failed", run.Lines[^1]);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    public async Task Provision_ReplicationThatFitsTheCluster_DoesNotWarn(int brokers, int replicationFactor)
+    {
+        TopicRepositoryFake broker = new TopicRepositoryFake(brokers: brokers, replicationFactor: replicationFactor);
+
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
+
+        Assert.Contains($"created {Place} (4 partitions, replication {replicationFactor})", run.Lines);
+        Assert.DoesNotContain(run.Lines, line => line.StartsWith("warning", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Provision_ACreatedTopic_IsReadAgainForItsReplication()
+    {
+        TopicRepositoryFake broker = new TopicRepositoryFake();
+
+        await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
+
+        Assert.Equal(2, broker.Describes);
+    }
+
+    [Fact]
+    public async Task Provision_AReadThatFailsWithoutAKafkaError_Returns1AndSaysSo()
+    {
+        // any failure of the read is one line and exit code 1, not an unhandled exception.
+        TopicRepositoryFake broker = new TopicRepositoryFake()
+        {
+            DescribeFailure = new InvalidOperationException("boom")
+        };
+
+        Run run = await Provision(topics => topics.AddCommand<TestCommand>(Place, 4, park: false), broker);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Equal("failed: the topics could not be read: boom", Assert.Single(run.Lines));
+        Assert.True(broker.Disposed);
+    }
+
+    [Fact]
+    public async Task Provision_ACreateThatFailsWithoutAKafkaError_FailsTheBatchAndReturns1()
+    {
+        TopicRepositoryFake broker = new TopicRepositoryFake()
+        {
+            CreateFailure = new InvalidOperationException("boom")
+        };
+
+        Run run = await Provision(
+            topics => topics
+                .AddCommand<TestCommand>(Place, 4, park: false)
+                .AddCommand<TestCommand>(Cancel, 4, park: false),
+            broker);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains($"failed {Place}: boom", run.Lines);
+        Assert.Contains($"failed {Cancel}: boom", run.Lines);
+        Assert.Equal("0 created, 0 existed, 2 failed", run.Lines[^1]);
     }
 
     private static Dictionary<string, string?> Values(params (string Key, string Value)[] extra)

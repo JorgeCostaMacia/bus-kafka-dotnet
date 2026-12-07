@@ -225,7 +225,7 @@ public sealed class CommandErrorHandlerTests
     }
 
     [Fact]
-    public async Task Handle_SchedulerFails_LeavesUnhandled()
+    public async Task Handle_SchedulerFails_ReportsTransient()
     {
         _scheduler.Failure = new InvalidOperationException("scheduler down");
         CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError(
@@ -238,12 +238,12 @@ public sealed class CommandErrorHandlerTests
                 new InvalidOperationException()),
             TestContext.Current.CancellationToken);
 
-        Assert.Equal(ErrorResult.Unhandled, sut.Result);
+        Assert.Equal(ErrorResult.Transient, sut.Result);
         Assert.Empty(_producer.Produced);
     }
 
     [Fact]
-    public async Task Handle_RequeueProduceFails_LeavesUnhandled()
+    public async Task Handle_RequeueProduceTimesOut_ReportsTransient()
     {
         _producer.Failure = new ProduceException<Null, byte[]>(
             new Error(ErrorCode.Local_MsgTimedOut),
@@ -258,7 +258,104 @@ public sealed class CommandErrorHandlerTests
                 new InvalidOperationException()),
             TestContext.Current.CancellationToken);
 
+        Assert.Equal(ErrorResult.Transient, sut.Result);
+    }
+
+    [Fact]
+    public async Task Handle_RequeueProduceFailsForGood_LeavesUnhandled()
+    {
+        // a failure that a retry does not fix (a message too large for the topic) escalates to the fault lane.
+        _producer.Failure = new ProduceException<Null, byte[]>(
+            new Error(ErrorCode.MsgSizeTooLarge),
+            new DeliveryResult<Null, byte[]>());
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError(
+            ImmutableList.Create(TimeSpan.Zero));
+
+        await sut.Handle(
+            new CommandErrorContext<TestCommand>(
+                new TestCommand("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException()),
+            TestContext.Current.CancellationToken);
+
         Assert.Equal(ErrorResult.Unhandled, sut.Result);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_AProducerDisposedOrTimedOut_ReportsTransient(bool disposed)
+    {
+        // a producer that the shutdown disposed, or a produce that timed out, says nothing about the message.
+        _producer.Failure = disposed ? new ObjectDisposedException("Producer") : new TimeoutException();
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError();
+
+        await sut.Handle(
+            new CommandErrorContext<TestCommand>(
+                new TestCommand("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException()),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Transient, sut.Result);
+    }
+
+    [Fact]
+    public async Task Handle_ARetry_RequeuesTheBytesAsTheyArrived()
+    {
+        // a field this consumer does not know is not lost on the way back to the topic.
+        byte[] arrived = Encoding.UTF8.GetBytes("""{"name":"pepe","extra":{"kept":true}}""");
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError(
+            ImmutableList.Create(TimeSpan.Zero));
+
+        await sut.Handle(
+            new CommandErrorContext<TestCommand>(
+                new TestCommand("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException())
+            { Body = arrived },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(arrived, Assert.Single(_producer.Produced).Message.Value);
+    }
+
+    [Fact]
+    public async Task Handle_ADelayedRetry_SchedulesTheBytesAsTheyArrived()
+    {
+        byte[] arrived = Encoding.UTF8.GetBytes("""{"name":"pepe","extra":{"kept":true}}""");
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError(
+            ImmutableList.Create(TimeSpan.FromMinutes(5)));
+
+        await sut.Handle(
+            new CommandErrorContext<TestCommand>(
+                new TestCommand("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException())
+            { Body = arrived },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(arrived, Assert.Single(_scheduler.Scheduled).Body);
+    }
+
+    [Fact]
+    public async Task Handle_NoLadder_ParksTheMessageAsItArrived()
+    {
+        // the .error record holds the message as it arrived, so a replay sends back every field.
+        byte[] arrived = Encoding.UTF8.GetBytes("""{"name":"pepe","extra":{"kept":true}}""");
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError();
+
+        await sut.Handle(
+            new CommandErrorContext<TestCommand>(
+                new TestCommand("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException("boom"))
+            { Body = arrived },
+            TestContext.Current.CancellationToken);
+
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>(Assert.Single(_producer.Produced).Message.Value);
+        Assert.True(body.GetProperty("message").GetProperty("extra").GetProperty("kept").GetBoolean());
+        Assert.Equal("pepe", body.GetProperty("message").GetProperty("name").GetString());
+        Assert.Equal("boom", body.GetProperty("error").GetProperty("message").GetString());
     }
 
     [Fact]

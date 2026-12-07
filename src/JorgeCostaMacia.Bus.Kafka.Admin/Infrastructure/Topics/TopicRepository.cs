@@ -40,9 +40,10 @@ internal sealed class TopicRepository : ITopicRepository
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<Topic>> Topics()
+    public async Task<Cluster> Describe()
     {
-        // the cluster metadata lists every topic that the user can describe, with its partitions. The call
+        // the cluster metadata lists the brokers and every topic that the user can describe, with its partitions
+        // and their replicas. The call
         // blocks until it has an answer or its window ends, so it runs apart and races a rejected credential,
         // which the client only reports through the error handler.
         Task<Metadata> read = Task.Run(() => _adminClient.GetMetadata(_timeout));
@@ -67,10 +68,15 @@ internal sealed class TopicRepository : ITopicRepository
             throw new KafkaException(lastError, exception);
         }
 
-        return metadata.Topics
-            .Where(topic => !topic.Error.IsError)
-            .Select(topic => new Topic(topic.Topic, topic.Partitions.Count))
-            .ToList();
+        return new Cluster(
+            metadata.Brokers.Count,
+            metadata.Topics
+                .Where(topic => !topic.Error.IsError)
+                .Select(topic => new ExistingTopic(
+                    topic.Topic,
+                    topic.Partitions.Count,
+                    topic.Partitions.Count == 0 ? 0 : topic.Partitions.Min(partition => partition.Replicas.Length)))
+                .ToList());
     }
 
     /// <inheritdoc />
@@ -81,7 +87,8 @@ internal sealed class TopicRepository : ITopicRepository
             {
                 Name = topic.Name,
                 NumPartitions = topic.Partitions,
-                // the replication factor is always the broker's default.
+                // the replication factor is always the broker's default: it belongs to the cluster, which sets it
+                // for its broker count. The run reports it and warns when it is 1 on a cluster of more brokers.
                 ReplicationFactor = -1
             })
             .ToList();

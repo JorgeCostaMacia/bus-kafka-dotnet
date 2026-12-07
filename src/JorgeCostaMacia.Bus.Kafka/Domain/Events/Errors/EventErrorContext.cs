@@ -17,6 +17,11 @@ public sealed record EventErrorContext<TEvent> :
     /// <summary>The handler's failure.</summary>
     public Exception Error { get; init; }
 
+    /// <summary>The bytes of the delivery as they arrived — what a retry produces again and the <c>.error</c> record
+    /// parks, so a field this consumer does not know is not lost. <see langword="null"/> when the context was built
+    /// without them.</summary>
+    internal byte[]? Body { get; init; }
+
     /// <summary>Builds the error context over the failed event, its transport and its failure.</summary>
     /// <param name="message">The event payload.</param>
     /// <param name="transport">The Kafka transport for this delivery.</param>

@@ -49,8 +49,10 @@ public static class ProducerConfigurationDefaults
     /// </remarks>
     public const int MessageTimeoutMs = 120_000;
 
-    /// <summary>Producer linger time (ms) before sending a batch. Default: <c>50</c>.</summary>
-    public const double LingerMs = 50;
+    /// <summary>Producer linger time (ms) before sending a batch. Default: <c>5</c>, the client's own default — a
+    /// handler publishes its messages together when its use case ends, so they batch without a longer wait, and a
+    /// retry or a park waits less.</summary>
+    public const double LingerMs = 5;
 
     /// <summary>Maximum number of messages per batch. Default: <c>10000</c>.</summary>
     public const int BatchNumMessages = 10_000;

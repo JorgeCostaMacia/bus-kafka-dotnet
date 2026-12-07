@@ -25,15 +25,15 @@ internal sealed class CommandWorker<TCommand, TCommandHandler> :
     where TCommand : Command
     where TCommandHandler : CommandHandler<TCommand>
 {
-    /// <summary>Creates the consumer over its inbound gate, the scope factory, the logger, the reachability tracker and
-    /// its contract — the handler and its error and fault handlers are resolved per delivery from the scope.</summary>
+    /// <summary>Creates the consumer over its inbound gate, the scope factory, the logger, the startup gate and
+    /// signal, and its contract — the handler and its error and fault handlers are resolved per delivery from the
+    /// scope.</summary>
     /// <param name="consumer">The inbound gate over the Kafka client — its settings and logging handlers already
     /// wired.</param>
     /// <param name="scopeFactory">The factory creating one service scope per delivered message.</param>
     /// <param name="logger">The logger for the deliveries.</param>
     /// <param name="lifetime">The application lifetime — stopped when the client reports an unrecoverable
     /// state.</param>
-    /// <param name="health">The broker-reachability tracker — every consumed delivery reports the brokers up.</param>
     /// <param name="startupGate">The shared gate bounding how many consumers connect at once at startup.</param>
     /// <param name="startupSignal">This consumer's one-shot signal, raised by its partition-assignment callback when it
     /// joins its group.</param>
@@ -44,12 +44,11 @@ internal sealed class CommandWorker<TCommand, TCommandHandler> :
         IServiceScopeFactory scopeFactory,
         ILogger<CommandWorker<TCommand, TCommandHandler>> logger,
         IHostApplicationLifetime lifetime,
-        BusHealth health,
         StartupGate startupGate,
         StartupSignal startupSignal,
         string topic,
         string groupId
-    ) : base(consumer, scopeFactory, logger, lifetime, health, startupGate, startupSignal, topic, groupId)
+    ) : base(consumer, scopeFactory, logger, lifetime, startupGate, startupSignal, topic, groupId)
     {
     }
 
@@ -74,6 +73,7 @@ internal sealed class CommandWorker<TCommand, TCommandHandler> :
     protected override async Task<ErrorResult> HandleError(
         IServiceProvider services,
         CommandContext<TCommand> context,
+        byte[] body,
         Exception exception,
         CancellationToken cancellationToken
     )
@@ -85,7 +85,10 @@ internal sealed class CommandWorker<TCommand, TCommandHandler> :
             new CommandErrorContext<TCommand>(
                 context.Message,
                 context.Transport,
-                exception),
+                exception)
+            {
+                Body = body
+            },
             cancellationToken);
 
         return errorHandler.Result;

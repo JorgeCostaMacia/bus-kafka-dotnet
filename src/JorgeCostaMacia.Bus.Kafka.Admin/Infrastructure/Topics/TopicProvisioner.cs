@@ -6,13 +6,20 @@ using Microsoft.Extensions.Configuration;
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
-/// One provisioning run: collect the declared topics, bind the connection, read the topics that exist, create
-/// the missing ones in batches, and write one line per topic and a summary. Returns the exit code. Any failure
-/// before the read, in the program's map, the configuration or the client, is one <c>failed:</c> line and exit
-/// code <c>1</c>, never an unhandled exception.
+/// One provisioning run: collect the declared topics, bind the connection, describe the cluster, create the missing
+/// topics in batches, and write one line per topic and a summary. Returns the exit code. Any failure, in the
+/// program's map, the configuration, the client or a request, is a <c>failed</c> line and exit code <c>1</c>, never
+/// an unhandled exception. Each line names the topic's replication factor, which the broker sets; a replication
+/// factor of 1 on a cluster of more brokers is a <c>warning</c> line, which does not fail the run.
 /// </summary>
 internal sealed class TopicProvisioner
 {
+    // How many times the run reads the cluster again to find the topics that it created, and how long it waits
+    // between two reads: a new topic reaches the metadata of every broker a moment after its creation.
+    private const int CreatedReads = 3;
+
+    private static readonly TimeSpan _createdReadDelay = TimeSpan.FromSeconds(1);
+
     private readonly Func<AdminClientConfig, ITopicRepository> _connect;
     private readonly TextWriter _output;
 
@@ -71,12 +78,11 @@ internal sealed class TopicProvisioner
 
             using (repository)
             {
-                IReadOnlyDictionary<string, int> existing;
+                Cluster cluster;
 
                 try
                 {
-                    existing = (await repository.Topics())
-                        .ToDictionary(topic => topic.Name, topic => topic.Partitions);
+                    cluster = await repository.Describe();
                 }
                 catch (KafkaException exception) when (exception.Error.Code == ErrorCode.Local_Authentication)
                 {
@@ -90,10 +96,21 @@ internal sealed class TopicProvisioner
 
                     return 1;
                 }
+                catch (Exception exception)
+                {
+                    await _output.WriteLineAsync($"failed: the topics could not be read: {exception.Message}");
 
-                List<Topic> missing = await ReportExisting(configurator.Topics, existing, counts);
+                    return 1;
+                }
 
-                await Create(repository, missing, adminConfiguration.ResolvedTopicsBatchSize, counts);
+                List<Topic> missing = await ReportExisting(configurator.Topics, cluster, counts);
+                List<Topic> created = await Create(
+                    repository,
+                    missing,
+                    adminConfiguration.ResolvedTopicsBatchSize,
+                    counts);
+
+                await ReportCreated(repository, created, cluster);
             }
         }
 
@@ -105,7 +122,7 @@ internal sealed class TopicProvisioner
     /// <summary>Writes a line for each declared topic that exists, and returns the ones that do not.</summary>
     private async Task<List<Topic>> ReportExisting(
         IReadOnlyList<Topic> declared,
-        IReadOnlyDictionary<string, int> existing,
+        Cluster cluster,
         Counts counts
     )
     {
@@ -113,7 +130,9 @@ internal sealed class TopicProvisioner
 
         foreach (Topic topic in declared)
         {
-            if (!existing.TryGetValue(topic.Name, out int partitions))
+            ExistingTopic? existing = cluster.Topics.FirstOrDefault(candidate => candidate.Name == topic.Name);
+
+            if (existing is null)
             {
                 missing.Add(topic);
 
@@ -124,24 +143,30 @@ internal sealed class TopicProvisioner
 
             // a different count is only a warning: Kafka only adds partitions, and adding them moves keys to
             // other partitions, so that stays a person's decision.
-            string warning = topic.Partitions != -1 && topic.Partitions != partitions
+            string warning = topic.Partitions != -1 && topic.Partitions != existing.Partitions
                 ? $", declared {topic.Partitions}"
                 : string.Empty;
 
-            await _output.WriteLineAsync($"exists {topic.Name} ({Describe(partitions)}{warning})");
+            await _output.WriteLineAsync(
+                $"exists {topic.Name} ({Describe(existing.Partitions)}, "
+                + $"replication {existing.ReplicationFactor}{warning})");
+            await WarnReplication(existing, cluster.Brokers);
         }
 
         return missing;
     }
 
-    /// <summary>Creates the missing topics in batches and writes a line for each.</summary>
-    private async Task Create(
+    /// <summary>Creates the missing topics in batches, writes a line for each topic that failed or that another run
+    /// created first, and returns the ones that this run created.</summary>
+    private async Task<List<Topic>> Create(
         ITopicRepository repository,
         List<Topic> missing,
         int batchSize,
         Counts counts
     )
     {
+        List<Topic> created = new List<Topic>();
+
         foreach (Topic[] batch in missing.Chunk(batchSize))
         {
             IReadOnlyList<CreateTopicReport> reports;
@@ -150,10 +175,14 @@ internal sealed class TopicProvisioner
             {
                 reports = await repository.Create(batch);
             }
-            catch (KafkaException exception)
+            catch (Exception exception)
             {
+                Error error = exception is KafkaException kafka
+                    ? kafka.Error
+                    : new Error(ErrorCode.Local_Fail, exception.Message);
+
                 reports = batch
-                    .Select(topic => new CreateTopicReport() { Topic = topic.Name, Error = exception.Error })
+                    .Select(topic => new CreateTopicReport() { Topic = topic.Name, Error = error })
                     .ToList();
             }
 
@@ -162,33 +191,111 @@ internal sealed class TopicProvisioner
                 Error error = reports.FirstOrDefault(report => report.Topic == topic.Name)?.Error
                     ?? new Error(ErrorCode.NoError);
 
-                await ReportCreated(topic, error, counts);
+                if (!error.IsError)
+                {
+                    counts.Created++;
+                    created.Add(topic);
+                }
+                else if (error.Code == ErrorCode.TopicAlreadyExists)
+                {
+                    // another run created it between the read and the create.
+                    counts.Existed++;
+                    await _output.WriteLineAsync($"exists {topic.Name}");
+                }
+                else
+                {
+                    counts.Failed++;
+                    await _output.WriteLineAsync($"failed {topic.Name}: {error.Reason}");
+                }
             }
+        }
+
+        return created;
+    }
+
+    /// <summary>Reads the cluster again and writes the line of each created topic, with the partition count and the
+    /// replication factor that the broker gave it. A topic that the read does not find yet keeps its declared
+    /// count, with no replication factor.</summary>
+    private async Task ReportCreated(
+        ITopicRepository repository,
+        List<Topic> created,
+        Cluster before
+    )
+    {
+        if (created.Count == 0)
+        {
+            return;
+        }
+
+        Cluster cluster = await ReadCreated(repository, created) ?? before;
+
+        foreach (Topic topic in created)
+        {
+            ExistingTopic? existing = cluster.Topics.FirstOrDefault(candidate => candidate.Name == topic.Name);
+
+            if (existing is null)
+            {
+                await _output.WriteLineAsync($"created {topic.Name} ({Describe(topic.Partitions)})");
+
+                continue;
+            }
+
+            await _output.WriteLineAsync(
+                $"created {topic.Name} ({Describe(existing.Partitions)}, replication {existing.ReplicationFactor})");
+            await WarnReplication(existing, cluster.Brokers);
         }
     }
 
-    /// <summary>Writes the line of one topic of a create request.</summary>
-    private async Task ReportCreated(
-        Topic topic,
-        Error error,
-        Counts counts
+    /// <summary>Reads the cluster until it lists every created topic, a few times at most. A read that fails is not
+    /// an error of the run: the topics were created.</summary>
+    /// <returns>The last cluster read, or <see langword="null"/> when every read failed.</returns>
+    private static async Task<Cluster?> ReadCreated(
+        ITopicRepository repository,
+        List<Topic> created
     )
     {
-        if (!error.IsError)
+        Cluster? cluster = null;
+
+        for (int read = 0; read < CreatedReads; read++)
         {
-            counts.Created++;
-            await _output.WriteLineAsync($"created {topic.Name} ({Describe(topic.Partitions)})");
+            if (read > 0)
+            {
+                await Task.Delay(_createdReadDelay);
+            }
+
+            Cluster current;
+
+            try
+            {
+                current = await repository.Describe();
+            }
+            catch (Exception)
+            {
+                continue;
+            }
+
+            cluster = current;
+
+            if (created.All(topic => current.Topics.Any(candidate => candidate.Name == topic.Name)))
+            {
+                break;
+            }
         }
-        else if (error.Code == ErrorCode.TopicAlreadyExists)
+
+        return cluster;
+    }
+
+    /// <summary>Writes a warning when a topic keeps one copy of its partitions on a cluster of more brokers: the loss
+    /// of one broker loses its messages.</summary>
+    private async Task WarnReplication(
+        ExistingTopic topic,
+        int brokers
+    )
+    {
+        if (topic.ReplicationFactor == 1 && brokers > 1)
         {
-            // another run created it between the read and the create.
-            counts.Existed++;
-            await _output.WriteLineAsync($"exists {topic.Name}");
-        }
-        else
-        {
-            counts.Failed++;
-            await _output.WriteLineAsync($"failed {topic.Name}: {error.Reason}");
+            await _output.WriteLineAsync(
+                $"warning {topic.Name}: replication factor 1 on a cluster of {brokers} brokers");
         }
     }
 

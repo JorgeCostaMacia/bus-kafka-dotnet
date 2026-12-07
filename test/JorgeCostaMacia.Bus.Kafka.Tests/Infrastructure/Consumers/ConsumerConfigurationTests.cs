@@ -23,6 +23,7 @@ public sealed class ConsumerConfigurationTests
         Assert.Equal(AutoOffsetReset.Earliest, config.AutoOffsetReset);
         Assert.Equal(PartitionAssignmentStrategy.CooperativeSticky, config.PartitionAssignmentStrategy);
         Assert.Equal(Environment.MachineName, config.GroupInstanceId);
+        Assert.False(config.AllowAutoCreateTopics);
         Assert.Equal(500, config.QueuedMinMessages);
         Assert.Equal(1_024, config.QueuedMaxMessagesKbytes);
     }
@@ -47,5 +48,34 @@ public sealed class ConsumerConfigurationTests
         Assert.Equal("instance-1", config.GroupInstanceId);
         Assert.Equal(10_000, config.QueuedMinMessages);
         Assert.Equal(16_384, config.QueuedMaxMessagesKbytes);
+    }
+
+    [Fact]
+    public void ConsumerConfig_AnEmptyGroupInstanceId_TurnsStaticMembershipOff()
+    {
+        ConsumerConfig config = new ConsumerConfiguration
+        {
+            BootstrapServers = "bus:9092",
+            SaslUsername = "user",
+            SaslPassword = "pass",
+            GroupInstanceId = string.Empty
+        }.ConsumerConfig("orders.handler");
+
+        Assert.Null(config.GroupInstanceId);
+    }
+
+    [Fact]
+    public void ToString_AConfiguration_HidesThePassword()
+    {
+        string text = new ConsumerConfiguration
+        {
+            BootstrapServers = "bus:9092",
+            SaslUsername = "user",
+            SaslPassword = "s3cr3t"
+        }.ToString();
+
+        Assert.DoesNotContain("s3cr3t", text);
+        Assert.Contains("SaslPassword = ***", text);
+        Assert.Contains("BootstrapServers = bus:9092", text);
     }
 }

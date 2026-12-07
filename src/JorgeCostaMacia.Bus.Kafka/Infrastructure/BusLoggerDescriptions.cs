@@ -15,7 +15,9 @@ internal static class BusLoggerDescriptions
     public const string ProduceFailed = "The produce failed; handed to the fault handler.";
     public const string DeliveryBuried
         = "The delivery is not parked and not acked; the next commit on its partition buries it — restart before that for a redelivery, or re-inject from the topic.";
-    public const string ScheduleFailed = "The scheduling failed; handed to the fault handler.";
+    public const string ScheduleFailed = "The scheduling failed; the delivery is rewound for a redelivery.";
+    public const string DeliveryRewound
+        = "The delivery is not parked; it is rewound to its offset and consumed again after a backoff.";
     public const string RetrySchedulerMissing
         = "No retry scheduler is registered; parked to the error topic as terminal.";
     public const string HandedToFaultHandler = "The envelope is unreadable; handed to the fault handler.";

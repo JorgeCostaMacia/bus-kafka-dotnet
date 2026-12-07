@@ -35,12 +35,13 @@ public static class ConsumerConfigurationDefaults
     public const int AutoCommitIntervalMs = 5_000;
 
     /// <summary>
-    /// Whether a subscribe can auto-create a missing topic. Default: <c>true</c> — the topics are created by
-    /// <c>JorgeCostaMacia.Bus.Kafka.Admin</c> before the services deploy; when the broker allows it
-    /// (<c>auto.create.topics.enable</c>), a topic that nobody created is born on first use with the broker's
-    /// defaults (partitions/replication/min-isr).
+    /// Whether a subscribe can auto-create a missing topic. Default: <c>false</c>, the client's own default — the
+    /// topics are created by <c>JorgeCostaMacia.Bus.Kafka.Admin</c> before the services deploy, and a consumer that
+    /// subscribes to a topic that nobody created waits for it instead of creating it with the broker's defaults.
+    /// The producer keeps it <c>true</c>, for the <c>.error</c> and <c>.fault</c> topics that are born on the first
+    /// park.
     /// </summary>
-    public const bool AllowAutoCreateTopics = true;
+    public const bool AllowAutoCreateTopics = false;
 
     /// <summary>
     /// Where to start when no offset is stored (a group's very first start, or expired offsets).
@@ -104,10 +105,12 @@ public static class ConsumerConfigurationDefaults
     public static string ClientId => Environment.MachineName;
 
     /// <summary>
-    /// Static consumer group instance id. Default: <see cref="Environment.MachineName"/> (unique per
-    /// container) — a restart within the session timeout keeps the partition assignment with no
-    /// rebalance; note a static member does not leave the group on close (eviction is by session
-    /// timeout).
+    /// Static consumer group instance id. Default: <see cref="Environment.MachineName"/> — a restart within the
+    /// session timeout keeps the partition assignment with no rebalance; note a static member does not leave the
+    /// group on close (eviction is by session timeout). The id must be unique per replica and stable across its
+    /// restarts (a container's host name that is set per container and server). Two members with the same id fence
+    /// each other: the older one stops with a fatal <c>FencedInstanceId</c>, so a deploy stops the old container
+    /// before it starts the new one. An empty <c>GroupInstanceId</c> setting turns static membership off.
     /// </summary>
     public static string GroupInstanceId => Environment.MachineName;
 

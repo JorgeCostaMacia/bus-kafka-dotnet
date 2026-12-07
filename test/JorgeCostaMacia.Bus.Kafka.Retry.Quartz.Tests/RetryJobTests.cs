@@ -147,6 +147,33 @@ public sealed class RetryJobTests
         Assert.True(Attribute.IsDefined(typeof(RetryJob), typeof(DisallowConcurrentExecutionAttribute)));
 
     [Fact]
+    public void RetryJob_DeclaresNoQuartzRetry()
+    {
+        // the trigger's repetitions are the retries: a scheduler-wide default policy must not add produces. The
+        // attribute, unlike the trigger's own policy, also covers the jobs parked by an earlier version.
+        RetryPolicyAttribute attribute = Assert.Single(
+            typeof(RetryJob).GetCustomAttributes(typeof(RetryPolicyAttribute), inherit: false)
+                .Cast<RetryPolicyAttribute>());
+        Assert.Equal(0, attribute.Policy.MaxAttempts);
+    }
+
+    [Fact]
+    public async Task Execute_TheDeleteFails_UnschedulesTheTriggers()
+    {
+        // the store refused the delete: the job says so to Quartz, which stops the repetitions of a message
+        // already produced.
+        (IScheduler scheduler, IJobDetail job, ITrigger trigger) = await Seed();
+        await scheduler.Shutdown(false, TestContext.Current.CancellationToken);
+
+        JobExecutionException exception = await Assert.ThrowsAsync<JobExecutionException>(
+            () => Execute(Data(), job, trigger, scheduler));
+
+        Assert.True(exception.UnscheduleAllTriggers);
+        Assert.NotNull(exception.InnerException);
+        Assert.Single(_producer.Produced);
+    }
+
+    [Fact]
     public async Task Execute_ACanceledFire_ProducesWithoutTheShutdownToken()
     {
         // a canceled produce of the real client is still delivered: the job must not be kept after it.
