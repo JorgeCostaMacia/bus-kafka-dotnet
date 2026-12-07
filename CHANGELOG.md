@@ -2,6 +2,13 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [8.0.1](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v8.0.0...v8.0.1) (2026-12-07)
+
+
+### Fixed
+
+* park a cut record when the broker refuses it as too large ([#11](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/issues/11)) ([489f9bd](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/489f9bd63d51c8aa515f452e687295f21984b3fa))
+
 ## [8.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v7.0.0...v8.0.0) (2026-12-07)
 
 
