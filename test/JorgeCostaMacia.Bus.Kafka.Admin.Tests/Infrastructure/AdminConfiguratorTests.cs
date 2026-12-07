@@ -1,15 +1,16 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
-using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
+using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure.Topics;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
 
-public sealed class TopicConfiguratorTests
+public sealed class AdminConfiguratorTests
 {
     [Fact]
     public void AddCommand_WithAPartitionCount_RecordsItForTheTopic()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", 5, park: false);
 
@@ -19,7 +20,7 @@ public sealed class TopicConfiguratorTests
     [Fact]
     public void AddEvent_WithAPartitionCount_RecordsItForTheTopic()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddEvent<TestEvent>("orders.created", 3, park: false);
 
@@ -29,7 +30,7 @@ public sealed class TopicConfiguratorTests
     [Fact]
     public void AddCommand_MinusOne_DefersToTheBrokerDefault()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", -1, park: false);
 
@@ -40,7 +41,7 @@ public sealed class TopicConfiguratorTests
     public void AddCommand_WithPark_RecordsTheParkTopicsWithTheBrokerDefault()
     {
         // the park topics take the default count: a parked message is read by a person, not by a group.
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", 6, park: true);
 
@@ -52,7 +53,7 @@ public sealed class TopicConfiguratorTests
     [Fact]
     public void AddEvent_WithPark_RecordsTheParkTopicsWithTheBrokerDefault()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddEvent<TestEvent>("orders.created", 3, park: true);
 
@@ -73,7 +74,7 @@ public sealed class TopicConfiguratorTests
     public void AddCommand_APartitionCountOutOfRange_Throws(int partitions)
     {
         // the client would reject it, and with it every other topic of the same request.
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
             () => configurator.AddCommand<TestCommand>("orders", partitions, park: false));
@@ -86,7 +87,7 @@ public sealed class TopicConfiguratorTests
     [InlineData(100000)]
     public void AddCommand_ThePartitionCountLimits_AreAccepted(int partitions)
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", partitions, park: false);
 
@@ -98,7 +99,7 @@ public sealed class TopicConfiguratorTests
     [InlineData(" ")]
     public void AddEvent_ABlankName_Throws(string topic)
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
             () => configurator.AddEvent<TestEvent>(topic, 3, park: false));
@@ -109,7 +110,7 @@ public sealed class TopicConfiguratorTests
     [Fact]
     public void AddEvent_OnATopicAlreadyDeclared_Throws()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", -1, park: false);
 
@@ -123,7 +124,7 @@ public sealed class TopicConfiguratorTests
     public void AddCommand_ATopicNamedAsAParkTopic_Throws()
     {
         // the park names count as declared: a topic named like one would be created twice.
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddCommand<TestCommand>("orders", 3, park: true);
 
@@ -142,7 +143,7 @@ public sealed class TopicConfiguratorTests
     public void AddCommand_AnInvalidName_ThrowsBeforeAnyRequest(string topic)
     {
         // the broker would reject the name, and the whole batch of its request with it.
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
             () => configurator.AddCommand<TestCommand>(topic, 3, park: false));
@@ -156,7 +157,7 @@ public sealed class TopicConfiguratorTests
     [Fact]
     public void AddEvent_ANameOfEveryValidCharacter_IsAccepted()
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
 
         configurator.AddEvent<TestEvent>("Shop_v1.orders-placed.event", 3, park: false);
 
@@ -170,11 +171,41 @@ public sealed class TopicConfiguratorTests
     [InlineData(244, true, false)]
     public void AddCommand_TheNameLengthLimit_LeavesRoomForTheParkSuffix(int length, bool park, bool accepted)
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator = Configurator();
         string topic = new string('o', length);
 
         Exception? exception = Record.Exception(() => configurator.AddCommand<TestCommand>(topic, 3, park));
 
         Assert.Equal(accepted, exception is null);
     }
+
+    [Fact]
+    public void Constructor_AConfigurationWithBusAdmin_BindsTheConnection()
+    {
+        AdminConfigurator configurator = Configurator();
+
+        Assert.Equal("kafka:9092", configurator.AdminConfiguration.AdminClientConfig.BootstrapServers);
+        Assert.Equal("secret", configurator.AdminConfiguration.AdminClientConfig.SaslPassword);
+    }
+
+    [Fact]
+    public void Constructor_AConfigurationWithoutBusAdmin_ThrowsAndNamesTheSection()
+    {
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+
+        InvalidOperationException exception = Assert.Throws<InvalidOperationException>(
+            () => new AdminConfigurator(configuration));
+
+        Assert.Equal("'Bus:Admin' is null.", exception.Message);
+    }
+
+    private static AdminConfigurator Configurator() => new AdminConfigurator(
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>()
+            {
+                ["Bus:Admin:BootstrapServers"] = "kafka:9092",
+                ["Bus:Admin:SaslUsername"] = "admin",
+                ["Bus:Admin:SaslPassword"] = "secret"
+            })
+            .Build());
 }

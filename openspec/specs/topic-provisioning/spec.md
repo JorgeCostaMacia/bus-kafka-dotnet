@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Create the Kafka topics of a set of contracts from one place, a console program that the contracts' CI/CD runs before the services deploy, so that no service instance creates topics when it starts.
+Create the Kafka topics of a set of contracts from one place, a console program that a person runs by hand or with Docker, or that the contracts' CI/CD runs before the services deploy, so that no service instance creates topics when it starts.
 
 ## Requirements
 
 ### Requirement: Topic declaration
-The Admin package SHALL let a program declare each topic with `AddCommand<TCommand>(topic, partitions, park)` or `AddEvent<TEvent>(topic, partitions, park)` of `TopicConfigurator`, with a Kafka `Command` or `Event` type. `partitions` is `-1` (the broker's default) or `1` to `100000`; `park` adds the `.error` and `.fault` topics. A declaration with an invalid name, a partition count out of range, or a name declared twice, park topics included, SHALL fail the run before it connects.
+The Admin package SHALL let a program declare each topic with `AddCommand<TCommand>(topic, partitions, park)` or `AddEvent<TEvent>(topic, partitions, park)` of `AdminConfigurator`, with a Kafka `Command` or `Event` type. `partitions` is `-1` (the broker's default) or `1` to `100000`; `park` adds the `.error` and `.fault` topics. A declaration with an invalid name, a partition count out of range, or a name declared twice, park topics included, SHALL fail the run before it connects.
 
 #### Scenario: A declared topic is provisioned with its partitions
 - GIVEN a program that declares `AddCommand<PlaceOrder>("shop.v1.orders.place.command", 4, park: false)`, WHEN it calls `AdminContext.ProvisionTopics`, THEN the topic `shop.v1.orders.place.command` is provisioned with 4 partitions
@@ -26,18 +26,6 @@ The Admin package SHALL let a program declare each topic with `AddCommand<TComma
 
 #### Scenario: A name too long for its park topics
 - GIVEN a program that declares a name of 244 characters with `park` `true`, WHEN it calls `AdminContext.ProvisionTopics`, THEN it returns `1` and no request reaches the broker; the same name with `park` `false` is accepted
-
-### Requirement: Configuration sources
-`AdminContext.ProvisionTopics(args, topics)` SHALL read the `Bus:Admin` section from the same sources and in the same order as a .NET host: `appsettings.json`, `appsettings.{DOTNET_ENVIRONMENT}.json`, the environment variables and the command-line arguments, where a later source overrides an earlier one.
-
-#### Scenario: An environment variable overrides appsettings
-- GIVEN `appsettings.json` with `Bus:Admin:SaslPassword` `"placeholder"` and the environment variable `Bus__Admin__SaslPassword` `"secret"`, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it connects with the password `secret`
-
-#### Scenario: A required value is missing
-- GIVEN no source sets `Bus:Admin:SaslPassword`, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output names `Bus:Admin:SaslPassword`, and no request reaches the broker
-
-#### Scenario: A malformed appsettings.json
-- GIVEN an `appsettings.json` that is not valid JSON, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it returns `1` and the output is one line that starts with `failed: the configuration could not be read:`
 
 ### Requirement: Connection defaults
 `Bus:Admin` SHALL require `BootstrapServers`, `SaslUsername` and `SaslPassword`, and SHALL use `SecurityProtocol` `SaslSsl`, `SaslMechanism` `ScramSha512` and `TopicsBatchSize` `25` when they are not set.
@@ -122,3 +110,15 @@ A topic name SHALL be valid only when it is not blank, has only ASCII letters, d
 
 #### Scenario: Replication that fits the cluster
 - GIVEN a cluster of 1 broker with replication factor 1, or of 3 brokers with replication factor 3, WHEN the program calls `AdminContext.ProvisionTopics`, THEN the output has no warning line
+
+### Requirement: Configuration from the program
+`AdminContext.ProvisionTopics(configuration, admin)` SHALL read the `Bus:Admin` section only from the `IConfiguration` that the program passes, as `AddBusContext(configuration, ...)` reads `Bus:Producer` and `Bus:Consumer`. The package SHALL read no file, environment variable or command-line argument by itself.
+
+#### Scenario: The program's configuration sets the connection
+- GIVEN a configuration with `Bus:Admin:BootstrapServers`, `Bus:Admin:SaslUsername` and `Bus:Admin:SaslPassword` `"secret"`, WHEN the program calls `AdminContext.ProvisionTopics(configuration, admin)`, THEN it connects with the password `secret`
+
+#### Scenario: A required value is missing
+- GIVEN a configuration that does not set `Bus:Admin:SaslPassword`, WHEN the program calls `AdminContext.ProvisionTopics`, THEN it returns `1`, the output names `Bus:Admin:SaslPassword`, and no request reaches the broker
+
+#### Scenario: An appsettings.json that the program did not pass
+- GIVEN an `appsettings.json` with a complete `Bus:Admin` section in the program's folder, and an empty configuration passed to `AdminContext.ProvisionTopics`, WHEN the program calls it, THEN it returns `1`, the output names `Bus:Admin`, and no request reaches the broker

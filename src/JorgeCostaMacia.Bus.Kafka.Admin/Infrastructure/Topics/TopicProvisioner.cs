@@ -36,21 +36,22 @@ internal sealed class TopicProvisioner
     }
 
     /// <summary>Runs the provisioning.</summary>
-    /// <param name="configuration">The configuration that holds the <c>Bus:Admin</c> section.</param>
-    /// <param name="topics">The program's map of the topics to create.</param>
+    /// <param name="configuration">The program's configuration, which holds the <c>Bus:Admin</c> section.</param>
+    /// <param name="admin">The program's map of the topics to create.</param>
     /// <returns><c>0</c> when every topic was created or existed; <c>1</c> on any error.</returns>
     public async Task<int> Provision(
         IConfiguration configuration,
-        Action<TopicConfigurator> topics
+        Action<AdminConfigurator> admin
     )
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator;
         AdminConfiguration adminConfiguration;
 
         try
         {
-            topics(configurator);
-            adminConfiguration = AdminConfiguration.Bind(configuration);
+            configurator = new AdminConfigurator(configuration);
+            adminConfiguration = configurator.AdminConfiguration;
+            admin(configurator);
         }
         catch (Exception exception)
         {

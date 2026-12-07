@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
 	<PropertyGroup>
-		<Description>Topic provisioning for JorgeCostaMacia.Bus.Kafka — creates the Kafka topics of a set of contracts from one console program that the contracts' CI/CD runs before the services deploy: one line per topic, the park topics on request, and an exit code for the pipeline. Separate package so the services carry no topic-creation code.</Description>
+		<Description>Topic provisioning for JorgeCostaMacia.Bus.Kafka — creates the Kafka topics of a set of contracts from one console program, run by hand, with Docker or from the contracts' CI/CD before the services deploy: the program passes its configuration and a topic map, as a service passes them to AddBusContext; one line per topic, the park topics on request, and an exit code for the pipeline. Separate package so the services carry no topic-creation code.</Description>
 		<PackageTags>bus,kafka,admin,topics,provisioning,messaging</PackageTags>
 	</PropertyGroup>
 
@@ -11,10 +11,6 @@
 
 	<ItemGroup>
 		<ProjectReference Include="../JorgeCostaMacia.Bus.Kafka/JorgeCostaMacia.Bus.Kafka.csproj" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<PackageReference Include="Microsoft.Extensions.Hosting" />
 	</ItemGroup>
 
 </Project>

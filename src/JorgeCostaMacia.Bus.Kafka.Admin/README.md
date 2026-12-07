@@ -1,6 +1,6 @@
 # JorgeCostaMacia.Bus.Kafka.Admin
 
-**Topic provisioning for `JorgeCostaMacia.Bus.Kafka`.** It creates the Kafka topics of a set of contracts from one console program, which the contracts' CI/CD runs before the services deploy. The services create no topics: they start faster, need no admin permission, and a deploy of many instances does not send the same create requests many times to the cluster. A **separate package**, so the services carry no topic-creation code.
+**Topic provisioning for `JorgeCostaMacia.Bus.Kafka`.** It creates the Kafka topics of a set of contracts from one console program, which you run by hand, with Docker, or from the contracts' CI/CD before the services deploy. The services create no topics: they start faster, need no admin permission, and a deploy of many instances does not send the same create requests many times to the cluster. A **separate package**, so the services carry no topic-creation code.
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.Admin.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Admin/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.Admin.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.Admin/)
@@ -17,13 +17,14 @@ dotnet add package JorgeCostaMacia.Bus.Kafka.Admin
 
 ## Usage
 
-The contracts repository gets a console project that is not packed, next to the contracts and outside `src/`, with one file per context in `Contexts/`:
+The contracts repository gets a console project in `src/`, next to the contracts, with one file per context in `Contexts/`. It is not packed, so the contracts' build publishes only the contracts:
 
 ```text
-tools/Shop.Contracts.Kafka.Admin/
+src/Shop.Contracts.Kafka.Admin/
   Shop.Contracts.Kafka.Admin.csproj
   Program.cs
   appsettings.json
+  Dockerfile
   Contexts/
     OrdersContext.cs
     PaymentsContext.cs
@@ -35,13 +36,15 @@ tools/Shop.Contracts.Kafka.Admin/
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- dotnet pack packs a console project too: this one is a program, not a package. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="JorgeCostaMacia.Bus.Kafka.Admin" />
-    <ProjectReference Include="../../src/Shop.Contracts.Orders/Shop.Contracts.Orders.csproj" />
-    <ProjectReference Include="../../src/Shop.Contracts.Payments/Shop.Contracts.Payments.csproj" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <ProjectReference Include="../Shop.Contracts.Orders/Shop.Contracts.Orders.csproj" />
+    <ProjectReference Include="../Shop.Contracts.Payments/Shop.Contracts.Payments.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -51,7 +54,7 @@ tools/Shop.Contracts.Kafka.Admin/
 </Project>
 ```
 
-Each context declares its topics with the routes of its contracts. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike, and each declaration states two things:
+Each context declares its topics with the routes of its contracts. The contracts hold only the topic names, which the producer map uses too; the partitions and `park` live here, so a new count needs no release of the contracts. `AddCommand<TCommand>` and `AddEvent<TEvent>` mirror the producer map, so the two read alike, and each declaration states two things:
 
 - **`partitions`**: `-1` takes the broker's default count, or `1` to `100000`. The replication factor is always the broker's: the run reports it, and warns when it is `1` on a cluster of more than one broker, where the loss of one broker loses messages.
 - **`park`**: `true` also creates the `{topic}.error` and `{topic}.fault` park topics, with the broker's default count. Set it for each topic that a service consumes, so that a service can park a failed delivery without the permission to create topics.
@@ -59,7 +62,7 @@ Each context declares its topics with the routes of its contracts. `AddCommand<T
 A wrong declaration (a blank name, a name with a character other than ASCII letters, digits, `.`, `_` and `-`, a name of `.` or `..`, a name longer than 249 characters — 243 with `park`, for the `.error` suffix — a count out of range, a name declared twice, the park topics included) fails the run before it connects to the broker. The routes of the contracts are usually `internal`: the contracts open them to this project with `<InternalsVisibleTo Include="Shop.Contracts.Kafka.Admin" />`, so the contracts packages carry no admin code and no partitions.
 
 ```csharp
-using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 namespace Shop.Contracts.Kafka.Admin.Contexts;
 
@@ -68,19 +71,29 @@ public static class OrdersContext
     private const int EventPartitions = 4;
     private const int CommandPartitions = 4;
 
-    public static TopicConfigurator MapOrdersContext(this TopicConfigurator topics) => topics
+    public static AdminConfigurator MapOrdersAdminContext(this AdminConfigurator admin) => admin
         .AddEvent<OrderPlaced>(OrdersBusPresentationContext.OrderPlacedEventRoute, EventPartitions, park: true)
         .AddCommand<PlaceOrder>(OrdersBusPresentationContext.PlaceOrderCommandRoute, CommandPartitions, park: true);
 }
 ```
 
+`Program.cs` builds the configuration as any .NET program does, and passes it with the map of the contexts, as a service passes its configuration and its producer map to `AddBusContext`:
+
 ```csharp
 using JorgeCostaMacia.Bus.Kafka.Admin;
+using Microsoft.Extensions.Hosting;
 using Shop.Contracts.Kafka.Admin.Contexts;
 
-return await AdminContext.ProvisionTopics(args, topics => topics
-    .MapOrdersContext()
-    .MapPaymentsContext());
+HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings()
+{
+    Args = args,
+    // the program's folder, so dotnet run --project from the repository root finds its appsettings.json.
+    ContentRootPath = AppContext.BaseDirectory
+});
+
+return await AdminContext.ProvisionTopics(builder.Configuration, admin => admin
+    .MapOrdersAdminContext()
+    .MapPaymentsAdminContext());
 ```
 
 `AdminContext.ProvisionTopics` creates each declared topic that does not exist and leaves the existing ones as they are. It writes one line per topic and a summary to the standard output, and returns the exit code:
@@ -101,7 +114,7 @@ failed shop.v1.payments.refund.command: <the broker's reason>
 
 ### Configuration
 
-The `Bus:Admin` section is read as a .NET host reads its configuration, each source over the one before: `appsettings.json` and `appsettings.{DOTNET_ENVIRONMENT}.json` from the program's folder, the environment variables, then the command-line arguments. It requires `BootstrapServers`, `SaslUsername` and `SaslPassword`; `SecurityProtocol` (default `SaslSsl`), `SaslMechanism` (default `ScramSha512`) and `TopicsBatchSize` (default `25` topics per create request) are optional.
+The package reads the `Bus:Admin` section only from the configuration that the program passes. With `Host.CreateApplicationBuilder`, as above, each source is over the one before: `appsettings.json` and `appsettings.{DOTNET_ENVIRONMENT}.json` from the program's folder, the user secrets in `Development` (when the project has a `UserSecretsId`), the environment variables, then the command-line arguments. The section requires `BootstrapServers`, `SaslUsername` and `SaslPassword`; `SecurityProtocol` (default `SaslSsl`), `SaslMechanism` (default `ScramSha512`) and `TopicsBatchSize` (default `25` topics per create request) are optional.
 
 ```json
 {
@@ -114,7 +127,7 @@ The `Bus:Admin` section is read as a .NET host reads its configuration, each sou
 }
 ```
 
-Keep the password out of the file: the pipeline passes it as the environment variable `Bus__Admin__SaslPassword`. The admin user needs the permission to describe the topics (the run reads the existing ones) and to create them. The services' users need neither when every topic that they consume is declared with `park`: else a service creates the park topic on its first park, and needs the permission to create it.
+Keep the password out of the file: the pipeline passes it as the environment variable `Bus__Admin__SaslPassword`, and a local run takes it from the user secrets (`dotnet user-secrets set Bus:Admin:SaslPassword <the password>`). The admin user needs the permission to describe the topics (the run reads the existing ones) and to create them. The services' users need neither when every topic that they consume is declared with `park`: else a service creates the park topic on its first park, and needs the permission to create it.
 
 ### Run it from the CI/CD
 
@@ -126,7 +139,7 @@ Run it in the contracts' pipeline, before the services deploy, on a runner that 
   env:
     DOTNET_ENVIRONMENT: Production
     Bus__Admin__SaslPassword: ${{ secrets.KAFKA_ADMIN_PASSWORD }}
-  run: dotnet run --project tools/Shop.Contracts.Kafka.Admin -c Release --no-launch-profile
+  run: dotnet run --project src/Shop.Contracts.Kafka.Admin -c Release --no-launch-profile
 ```
 
 `--no-launch-profile` keeps a local `launchSettings.json` out of the run, so its environment does not override the pipeline's.
@@ -143,11 +156,11 @@ The client connects to the bootstrap address first, then to **each broker by the
 To create or recreate the topics without the pipeline, build the program as an image. Put the `Dockerfile` in the program's folder; it builds from the repository root, so the program's references to the contracts resolve:
 
 ```dockerfile
-# Build from the repository root: docker build -f tools/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
+# Build from the repository root: docker build -f src/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY . .
-RUN dotnet publish tools/Shop.Contracts.Kafka.Admin -c Release -o /app/publish -p:UseAppHost=false
+RUN dotnet publish src/Shop.Contracts.Kafka.Admin -c Release -o /app/publish -p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/runtime:10.0
 USER $APP_UID
@@ -173,7 +186,7 @@ For a program that targets .NET 11, use the `11.0` tags. Put a `.dockerignore` i
 Build the image from the repository root, then run it:
 
 ```powershell
-docker build -f tools/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
+docker build -f src/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
 $env:Bus__Admin__SaslPassword = '<the admin password>'
 docker run --rm -e Bus__Admin__SaslPassword shop-contracts-kafka-admin
 ```
@@ -186,11 +199,19 @@ docker run --rm -e Bus__Admin__SaslPassword shop-contracts-kafka-admin
 
 The pipeline keeps `dotnet run`: the image is for a run by hand.
 
+## Migrate from 8.x
+
+9.0.0 takes the program's configuration, as `AddBusContext` does, instead of building its own from the arguments:
+
+- **`AdminContext.ProvisionTopics(args, topics => ...)`** becomes `AdminContext.ProvisionTopics(builder.Configuration, admin => ...)`, with the `builder` of `Program.cs` above, and a `Microsoft.Extensions.Hosting` reference in the console project.
+- **`TopicConfigurator`** becomes `AdminConfigurator`, in the namespace `JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure`, with the same `AddCommand` and `AddEvent`.
+- **A malformed `appsettings.json`** now fails when the program builds its configuration, before the package runs: the run ends with the host's exception, not with a `failed:` line.
+
 ## Requirements
 
 The **.NET 10** or **.NET 11** SDK.
 
-Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the message types and the connection defaults) and [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting/) (the configuration sources) transitively.
+Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the message types and the connection defaults) transitively. The console project references [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting/) itself, for `Host.CreateApplicationBuilder`.
 
 ## About
 

@@ -344,7 +344,7 @@ public sealed class TopicProvisionerTests
     }
 
     private static async Task<Run> Provision(
-        Action<TopicConfigurator> topics,
+        Action<AdminConfigurator> topics,
         TopicRepositoryFake? broker = null,
         Dictionary<string, string?>? configuration = null
     )
