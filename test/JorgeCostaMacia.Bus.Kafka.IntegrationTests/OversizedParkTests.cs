@@ -100,6 +100,8 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
             cancellationToken);
 
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        // No console: the handler's exception has a 2 MB message, and one log line that long stalls the CI runner.
+        builder.Logging.ClearProviders();
         builder.Logging.AddProvider(logs);
         builder.Services.AddBusContext(
             configuration,
