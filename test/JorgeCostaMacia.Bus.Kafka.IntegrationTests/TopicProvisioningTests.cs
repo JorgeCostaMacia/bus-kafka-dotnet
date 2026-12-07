@@ -2,6 +2,7 @@ using JorgeCostaMacia.Bus.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
@@ -28,14 +29,19 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string three = Topic();
         string one = Topic();
+        LogCapture logs = new LogCapture();
 
-        int exitCode = await Provision(topics => topics
-            .AddCommand<IntegrationCommand>(three, 3, park: false)
-            .AddCommand<IntegrationCommand>(one, 1, park: false));
+        int exitCode = await Provision(
+            topics => topics
+                .AddCommand<IntegrationCommand>(three, 3, park: false)
+                .AddCommand<IntegrationCommand>(one, 1, park: false),
+            logs);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
         Assert.Equal(0, exitCode);
+        Assert.Equal(2, logs.Messages.Count(message => message == "TopicCreated"));
+        Assert.Equal("ProvisionCompleted", logs.Messages.Last(message => message != "KafkaLog"));
         Assert.Equal(3, topics[three]);
         Assert.Equal(1, topics[one]);
     }
@@ -128,11 +134,17 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>Runs the public entry point against the container, with its connection in the program's
-    /// configuration.</summary>
+    /// configuration and a logger of the test.</summary>
     /// <param name="admin">The topic declarations.</param>
+    /// <param name="logs">Keeps the messages of the run, when the test reads them.</param>
     /// <returns>The exit code of the run.</returns>
-    private Task<int> Provision(Action<AdminConfigurator> admin)
+    private Task<int> Provision(
+        Action<AdminConfigurator> admin,
+        LogCapture? logs = null
+    )
     {
+        ILogger logger = (logs ?? new LogCapture()).CreateLogger(nameof(TopicProvisioningTests));
+
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>()
             {
@@ -143,7 +155,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             })
             .Build();
 
-        return AdminContext.ProvisionTopics(configuration, admin);
+        return AdminContext.ProvisionTopics(configuration, logger, admin);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

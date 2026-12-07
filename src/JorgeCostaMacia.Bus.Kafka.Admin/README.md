@@ -43,6 +43,10 @@ src/Shop.Contracts.Kafka.Admin/
   <ItemGroup>
     <PackageReference Include="JorgeCostaMacia.Bus.Kafka.Admin" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
+    <PackageReference Include="JorgeCostaMacia.Serilog" />
+    <PackageReference Include="Serilog.Extensions.Hosting" />
+    <PackageReference Include="Serilog.Settings.Configuration" />
+    <PackageReference Include="Serilog.Sinks.Console" />
     <ProjectReference Include="../Shop.Contracts.Orders/Shop.Contracts.Orders.csproj" />
     <ProjectReference Include="../Shop.Contracts.Payments/Shop.Contracts.Payments.csproj" />
   </ItemGroup>
@@ -77,11 +81,15 @@ public static class OrdersContext
 }
 ```
 
-`Program.cs` builds the configuration as any .NET program does, and passes it with the map of the contexts, as a service passes its configuration and its producer map to `AddBusContext`:
+`Program.cs` builds the configuration and the logger as any .NET program does, and passes them with the map of the contexts, as a service passes its configuration and its producer map to `AddBusContext`:
 
 ```csharp
 using JorgeCostaMacia.Bus.Kafka.Admin;
+using JorgeCostaMacia.Serilog.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Serilog;
 using Shop.Contracts.Kafka.Admin.Contexts;
 
 HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings()
@@ -91,26 +99,70 @@ HostApplicationBuilder builder = Host.CreateApplicationBuilder(new HostApplicati
     ContentRootPath = AppContext.BaseDirectory
 });
 
-return await AdminContext.ProvisionTopics(builder.Configuration, admin => admin
-    .MapOrdersAdminContext()
-    .MapPaymentsAdminContext());
+builder.Services.AddSerilog((services, config) => config
+    .ReadFrom.Configuration(builder.Configuration)
+    .WithDefaults());
+
+using IHost host = builder.Build();
+
+return await AdminContext.ProvisionTopics(
+    builder.Configuration,
+    host.Services.GetRequiredService<ILogger<Program>>(),
+    admin => admin
+        .MapOrdersAdminContext()
+        .MapPaymentsAdminContext());
 ```
 
-`AdminContext.ProvisionTopics` creates each declared topic that does not exist and leaves the existing ones as they are. It writes one line per topic and a summary to the standard output, and returns the exit code:
+The Serilog setup is the one of a service: `WithDefaults()` of [JorgeCostaMacia.Serilog](https://www.nuget.org/packages/JorgeCostaMacia.Serilog/) enriches `FromLogContext`, where the run puts the data of each event, and the sinks and levels come from the `Serilog` section of `appsettings.json`. The console project references `Serilog.Extensions.Hosting`, `Serilog.Settings.Configuration`, `Serilog.Sinks.Console` and `JorgeCostaMacia.Serilog` for it:
+
+```json
+{
+  "Serilog": {
+    "Using": [ "Serilog.Sinks.Console" ],
+    "MinimumLevel": {
+      "Default": "Information"
+    },
+    "WriteTo": [
+      {
+        "Name": "Console",
+        "Args": {
+          "outputTemplate": "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}"
+        }
+      }
+    ]
+  }
+}
+```
+
+`AdminContext.ProvisionTopics` creates each declared topic that does not exist and leaves the existing ones as they are. It logs one event per topic and the counts through the logger that it is given, and returns the exit code. Each event is a fixed message, with its data as log context properties, as the transport logs:
+
+| Message | Level | Properties |
+| --- | --- | --- |
+| `TopicCreated` | Information | `Topic`, `Partitions`, `ReplicationFactor` |
+| `TopicExists` | Information | `Topic`, `Partitions`, `ReplicationFactor` |
+| `TopicPartitionsDiffer` | Warning | `Topic`, `Partitions`, `ReplicationFactor`, `DeclaredPartitions` |
+| `TopicReplicationLow` | Warning | `Topic`, `ReplicationFactor`, `Brokers` |
+| `TopicFailed` | Error | `Topic`, `Reason` |
+| `ProvisionFailed` | Error | `Reason` |
+| `ProvisionCompleted` | Information, Warning when a topic failed | `Created`, `Existed`, `Failed` |
+| `KafkaLog` | Debug | `KafkaName`, `KafkaFacility`, `KafkaMessage` |
+
+With the setup above, a run looks like this (the properties of the `Serilog` enrichers left out):
 
 ```text
-created shop.v1.orders.place.command (4 partitions, replication 3)
-exists shop.v1.orders.placed.event (4 partitions, replication 3)
-exists shop.v1.payments.settled.event (8 partitions, replication 3, declared 4)
-failed shop.v1.payments.refund.command: <the broker's reason>
-1 created, 2 existed, 1 failed
+[12:00:01 INF] TopicCreated {"Topic":"shop.v1.orders.place.command","Partitions":4,"ReplicationFactor":3}
+[12:00:01 INF] TopicExists {"Topic":"shop.v1.orders.placed.event","Partitions":4,"ReplicationFactor":3}
+[12:00:01 WRN] TopicPartitionsDiffer {"Topic":"shop.v1.payments.settled.event","Partitions":8,"ReplicationFactor":3,"DeclaredPartitions":4}
+[12:00:01 ERR] TopicFailed {"Topic":"shop.v1.payments.refund.command","Reason":"<the broker's reason>"}
+[12:00:01 WRN] ProvisionCompleted {"Created":1,"Existed":2,"Failed":1}
 ```
 
 - **`0`**: every declared topic was created or existed.
 - **`1`**: a configuration or declaration error, rejected credentials, a broker that could not be reached, or a topic that the broker rejected. A rejected topic does not stop the run: the other topics are still created.
 - **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka only adds partitions, and adding them moves keys to other partitions, so that stays a person's decision.
-- **A replication factor of `1` on a cluster of more than one broker is a warning, not a failure**: a `warning <topic>: replication factor 1 on a cluster of <n> brokers` line. The broker's `default.replication.factor` decides it.
-- **Every other failure is one `failed: …` line**, never a stack trace or the client's own log lines. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error as the reason.
+- **A replication factor of `1` on a cluster of more than one broker is a warning, not a failure**: `TopicReplicationLow`. The broker's `default.replication.factor` decides it.
+- **Every other failure is one `ProvisionFailed` error**, never an unhandled exception. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error in `Reason`.
+- **The package writes nothing to the console by itself.** The Kafka client's own messages are `KafkaLog` at `Debug`, for a connection that needs debugging.
 
 ### Configuration
 
@@ -201,11 +253,12 @@ The pipeline keeps `dotnet run`: the image is for a run by hand.
 
 ## Migrate from 8.x
 
-9.0.0 takes the program's configuration, as `AddBusContext` does, instead of building its own from the arguments:
+9.0.0 takes the program's configuration and logger, as `AddBusContext` takes the configuration and the host's logging, instead of building its own configuration from the arguments and writing to the console:
 
-- **`AdminContext.ProvisionTopics(args, topics => ...)`** becomes `AdminContext.ProvisionTopics(builder.Configuration, admin => ...)`, with the `builder` of `Program.cs` above, and a `Microsoft.Extensions.Hosting` reference in the console project.
+- **`AdminContext.ProvisionTopics(args, topics => ...)`** becomes `AdminContext.ProvisionTopics(builder.Configuration, logger, admin => ...)`, with the `builder` and the `ILogger<Program>` of `Program.cs` above, and the Hosting and Serilog references in the console project.
 - **`TopicConfigurator`** becomes `AdminConfigurator`, in the namespace `JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure`, with the same `AddCommand` and `AddEvent`.
-- **A malformed `appsettings.json`** now fails when the program builds its configuration, before the package runs: the run ends with the host's exception, not with a `failed:` line.
+- **The lines become log events**: `created` is `TopicCreated`, `exists` is `TopicExists` or `TopicPartitionsDiffer`, `warning` is `TopicReplicationLow`, `failed <topic>` is `TopicFailed`, `failed:` is `ProvisionFailed`, and the summary is `ProvisionCompleted`. The exit code does not change.
+- **A malformed `appsettings.json`** now fails when the program builds its configuration, before the package runs: the run ends with the host's exception, not with a `ProvisionFailed` event.
 
 ## Requirements
 

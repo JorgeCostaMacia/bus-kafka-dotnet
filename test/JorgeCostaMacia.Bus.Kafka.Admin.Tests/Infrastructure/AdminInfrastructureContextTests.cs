@@ -1,6 +1,7 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 using Microsoft.Extensions.Configuration;
+using Serilog.Events;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
 
@@ -18,7 +19,7 @@ public sealed class AdminInfrastructureContextTests
         // before 9.0.0 the package read the appsettings.json of the program's folder by itself.
         string appsettings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
         Assert.False(File.Exists(appsettings), $"The test program already has '{appsettings}'.");
-        StringWriter output = new StringWriter();
+        using CapturingLogger logs = new CapturingLogger();
 
         try
         {
@@ -28,11 +29,14 @@ public sealed class AdminInfrastructureContextTests
 
             int exitCode = await AdminInfrastructureContext.ProvisionTopics(
                 new ConfigurationBuilder().Build(),
-                output,
+                logs,
                 admin => admin.AddCommand<TestCommand>("orders", 3, park: false));
 
+            LogEvent failed = Assert.Single(logs.Events);
+
             Assert.Equal(1, exitCode);
-            Assert.Equal("failed: 'Bus:Admin' is null.", output.ToString().TrimEnd());
+            Assert.Equal("ProvisionFailed", failed.MessageTemplate.Text);
+            Assert.Equal("'Bus:Admin' is null.", CapturingLogger.Scalar(failed, "Reason"));
         }
         finally
         {
