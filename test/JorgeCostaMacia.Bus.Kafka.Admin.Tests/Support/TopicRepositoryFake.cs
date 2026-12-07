@@ -13,6 +13,7 @@ internal sealed class TopicRepositoryFake : ITopicRepository
 {
     private readonly Dictionary<string, int> _topics;
     private readonly Dictionary<string, string> _rejected;
+    private readonly HashSet<string> _created = new HashSet<string>();
     private readonly bool _unreachable;
     private readonly bool _credentialsRejected;
     private readonly int _brokers;
@@ -57,6 +58,14 @@ internal sealed class TopicRepositoryFake : ITopicRepository
     /// <summary>When set, thrown by every create request — a failure that is not a Kafka error.</summary>
     public Exception? CreateFailure { get; set; }
 
+    /// <summary>When set, a describe does not list the topics that a create request created, as when the new topics
+    /// have not reached the metadata yet.</summary>
+    public bool HidesCreated { get; set; }
+
+    /// <summary>The topics that a create request answers with <see cref="ErrorCode.TopicAlreadyExists"/>, as when
+    /// another run created them between the read and the create.</summary>
+    public HashSet<string> CreatedByAnotherRun { get; } = new HashSet<string>();
+
     /// <summary>How many describes ran.</summary>
     public int Describes { get; private set; }
 
@@ -82,7 +91,10 @@ internal sealed class TopicRepositoryFake : ITopicRepository
 
         return Task.FromResult(new Cluster(
             _brokers,
-            _topics.Select(topic => new ExistingTopic(topic.Key, topic.Value, _replicationFactor)).ToList()));
+            _topics
+                .Where(topic => !_created.Contains(topic.Key))
+                .Select(topic => new ExistingTopic(topic.Key, topic.Value, _replicationFactor))
+                .ToList()));
     }
 
     /// <inheritdoc />
@@ -106,7 +118,24 @@ internal sealed class TopicRepositoryFake : ITopicRepository
                 continue;
             }
 
+            if (CreatedByAnotherRun.Contains(topic.Name))
+            {
+                reports.Add(new CreateTopicReport()
+                {
+                    Topic = topic.Name,
+                    Error = new Error(ErrorCode.TopicAlreadyExists, "Topic already exists.")
+                });
+
+                continue;
+            }
+
             _topics[topic.Name] = topic.Partitions;
+
+            if (HidesCreated)
+            {
+                _created.Add(topic.Name);
+            }
+
             reports.Add(new CreateTopicReport() { Topic = topic.Name, Error = new Error(ErrorCode.NoError) });
         }
 

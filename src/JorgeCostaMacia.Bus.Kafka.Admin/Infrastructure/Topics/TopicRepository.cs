@@ -1,6 +1,7 @@
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
@@ -29,13 +30,17 @@ internal sealed class TopicRepository : ITopicRepository
 
     /// <summary>Builds the admin client.</summary>
     /// <param name="adminClientConfig">The connection of the admin user.</param>
-    public TopicRepository(AdminClientConfig adminClientConfig)
+    /// <param name="logger">The program's logger, which receives the client's own messages at Debug.</param>
+    public TopicRepository(
+        AdminClientConfig adminClientConfig,
+        ILogger logger
+    )
     {
         _adminClient = new AdminClientBuilder(adminClientConfig)
             .SetErrorHandler((_, error) => OnError(error))
-            // without a handler, the client writes every log line to the standard error: the run reports its
-            // failures through the error handler instead.
-            .SetLogHandler((_, _) => { })
+            // without a handler, the client writes every log line to the standard error. The run reports its
+            // failures through the error handler, so the client's messages only help to debug a connection.
+            .SetLogHandler((_, log) => AdminLogger.KafkaLog(logger, log))
             .Build();
     }
 

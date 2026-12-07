@@ -1,16 +1,19 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events;
+using Microsoft.Extensions.Configuration;
 
-namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
+namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 
 /// <summary>
-/// Collects the topics to create, through <see cref="AddCommand{TCommand}"/> and <see cref="AddEvent{TEvent}"/>,
-/// which mirror the producer's mapping calls, so a provisioning map reads like the producer map of the same
-/// contracts. <see cref="AdminContext.ProvisionTopics"/> passes one to the program's map and creates what it collected.
-/// Each declaration is checked when it is made, so a wrong map fails before the run connects to the broker.
+/// The provisioning side of the bus's configuration, as the producer's and the consumer's configurators are for
+/// theirs: it binds its own <see cref="AdminConfiguration"/> from the <c>Bus:Admin</c> section, and collects the
+/// topics to create, through <see cref="AddCommand{TCommand}"/> and <see cref="AddEvent{TEvent}"/>, which mirror the
+/// producer's mapping calls, so a provisioning map reads like the producer map of the same contracts.
+/// <see cref="AdminContext.ProvisionTopics"/> passes one to the program's map and creates what it collected. Each
+/// declaration is checked when it is made, so a wrong map fails before the run connects to the broker.
 /// </summary>
-public sealed class TopicConfigurator
+public sealed class AdminConfigurator
 {
     private const int MaxPartitions = 100000;
 
@@ -21,10 +24,21 @@ public sealed class TopicConfigurator
 
     private readonly List<Topic> _topics = new List<Topic>();
 
-    /// <summary>Creates an empty configurator; <see cref="AdminContext.ProvisionTopics"/> is the one that creates it.</summary>
-    internal TopicConfigurator()
+    /// <summary>Binds the provisioning configuration from the <c>Bus:Admin</c> section;
+    /// <see cref="AdminContext.ProvisionTopics"/> is the one that creates it.</summary>
+    /// <param name="configuration">The program's configuration.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="configuration"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">The <c>Bus:Admin</c> section or one of its required values is
+    /// missing.</exception>
+    internal AdminConfigurator(IConfiguration configuration)
     {
+        ArgumentNullException.ThrowIfNull(configuration);
+
+        AdminConfiguration = AdminConfiguration.Bind(configuration);
     }
+
+    /// <summary>The connection and the batch size, bound from <c>Bus:Admin</c>.</summary>
+    internal AdminConfiguration AdminConfiguration { get; }
 
     /// <summary>The declared topics, the park topics included, in the order of their declaration.</summary>
     internal IReadOnlyList<Topic> Topics => _topics;
@@ -40,7 +54,7 @@ public sealed class TopicConfigurator
     /// <returns>The same configurator, to allow method chaining.</returns>
     /// <exception cref="InvalidOperationException">The name is blank or not a valid Kafka topic name, the partition
     /// count is out of range, or the topic is already declared.</exception>
-    public TopicConfigurator AddCommand<TCommand>(
+    public AdminConfigurator AddCommand<TCommand>(
         string topic,
         int partitions,
         bool park
@@ -59,7 +73,7 @@ public sealed class TopicConfigurator
     /// <returns>The same configurator, to allow method chaining.</returns>
     /// <exception cref="InvalidOperationException">The name is blank or not a valid Kafka topic name, the partition
     /// count is out of range, or the topic is already declared.</exception>
-    public TopicConfigurator AddEvent<TEvent>(
+    public AdminConfigurator AddEvent<TEvent>(
         string topic,
         int partitions,
         bool park
@@ -72,7 +86,7 @@ public sealed class TopicConfigurator
     /// <param name="partitions">The partition count (<c>-1</c> = the broker's default).</param>
     /// <param name="park">Whether to record the park topics too.</param>
     /// <returns>The same configurator, to allow method chaining.</returns>
-    private TopicConfigurator AddTopic(
+    private AdminConfigurator AddTopic(
         string topic,
         int partitions,
         bool park

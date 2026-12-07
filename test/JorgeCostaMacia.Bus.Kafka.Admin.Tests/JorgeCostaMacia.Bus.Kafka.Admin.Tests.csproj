@@ -4,4 +4,9 @@
 		<ProjectReference Include="..\..\src\JorgeCostaMacia.Bus.Kafka.Admin\JorgeCostaMacia.Bus.Kafka.Admin.csproj" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<!-- the in-memory configuration of the tests; the package itself reads only the configuration it is given. -->
+		<PackageReference Include="Microsoft.Extensions.Configuration" />
+	</ItemGroup>
+
 </Project>

@@ -1,12 +1,14 @@
 using JorgeCostaMacia.Bus.Kafka.Admin;
-using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
+using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.IntegrationTests;
 
 /// <summary>
 /// Topic provisioning against a real broker, through the public entry point that a contracts repository calls:
-/// <see cref="AdminContext.ProvisionTopics"/> with the connection passed as command-line arguments. Every assertion reads
+/// <see cref="AdminContext.ProvisionTopics"/> with the connection in the program's configuration. Every assertion reads
 /// the broker's own metadata, not the lines that the run writes; those lines are pinned by the unit tests.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -27,14 +29,19 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string three = Topic();
         string one = Topic();
+        LogCapture logs = new LogCapture();
 
-        int exitCode = await Provision(topics => topics
-            .AddCommand<IntegrationCommand>(three, 3, park: false)
-            .AddCommand<IntegrationCommand>(one, 1, park: false));
+        int exitCode = await Provision(
+            topics => topics
+                .AddCommand<IntegrationCommand>(three, 3, park: false)
+                .AddCommand<IntegrationCommand>(one, 1, park: false),
+            logs);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
         Assert.Equal(0, exitCode);
+        Assert.Equal(2, logs.Messages.Count(message => message == "TopicCreated"));
+        Assert.Equal("ProvisionCompleted", logs.Messages.Last(message => message != "KafkaLog"));
         Assert.Equal(3, topics[three]);
         Assert.Equal(1, topics[one]);
     }
@@ -126,20 +133,29 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
         Assert.DoesNotContain($"{topic}.fault", topics.Keys);
     }
 
-    /// <summary>Runs the public entry point against the container, with its connection as command-line arguments.</summary>
-    /// <param name="topics">The topic declarations.</param>
+    /// <summary>Runs the public entry point against the container, with its connection in the program's
+    /// configuration and a logger of the test.</summary>
+    /// <param name="admin">The topic declarations.</param>
+    /// <param name="logs">Keeps the messages of the run, when the test reads them.</param>
     /// <returns>The exit code of the run.</returns>
-    private Task<int> Provision(Action<TopicConfigurator> topics)
+    private Task<int> Provision(
+        Action<AdminConfigurator> admin,
+        LogCapture? logs = null
+    )
     {
-        string[] connection = new string[]
-        {
-            $"--Bus:Admin:BootstrapServers={Broker.BootstrapServers(_fixture.BuildConfiguration())}",
-            "--Bus:Admin:SecurityProtocol=Plaintext",
-            "--Bus:Admin:SaslUsername=test",
-            "--Bus:Admin:SaslPassword=test"
-        };
+        ILogger logger = (logs ?? new LogCapture()).CreateLogger(nameof(TopicProvisioningTests));
 
-        return AdminContext.ProvisionTopics(connection, topics);
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>()
+            {
+                ["Bus:Admin:BootstrapServers"] = Broker.BootstrapServers(_fixture.BuildConfiguration()),
+                ["Bus:Admin:SecurityProtocol"] = "Plaintext",
+                ["Bus:Admin:SaslUsername"] = "test",
+                ["Bus:Admin:SaslPassword"] = "test"
+            })
+            .Build();
+
+        return AdminContext.ProvisionTopics(configuration, logger, admin);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>

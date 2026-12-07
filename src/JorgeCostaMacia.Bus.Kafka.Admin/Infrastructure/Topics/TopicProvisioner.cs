@@ -2,15 +2,17 @@ using Confluent.Kafka;
 using Confluent.Kafka.Admin;
 using JorgeCostaMacia.Bus.Kafka.Admin.Domain;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure.Topics;
 
 /// <summary>
 /// One provisioning run: collect the declared topics, bind the connection, describe the cluster, create the missing
-/// topics in batches, and write one line per topic and a summary. Returns the exit code. Any failure, in the
-/// program's map, the configuration, the client or a request, is a <c>failed</c> line and exit code <c>1</c>, never
-/// an unhandled exception. Each line names the topic's replication factor, which the broker sets; a replication
-/// factor of 1 on a cluster of more brokers is a <c>warning</c> line, which does not fail the run.
+/// topics in batches, and log one event per topic and the counts, through the program's logger. Returns the exit
+/// code. Any failure, in the program's map, the configuration, the client or a request, is a
+/// <c>ProvisionFailed</c> or <c>TopicFailed</c> error and exit code <c>1</c>, never an unhandled exception. Each
+/// topic's event carries the replication factor that the broker set; a replication factor of 1 on a cluster of
+/// more brokers is a <c>TopicReplicationLow</c> warning, which does not fail the run.
 /// </summary>
 internal sealed class TopicProvisioner
 {
@@ -21,40 +23,41 @@ internal sealed class TopicProvisioner
     private static readonly TimeSpan _createdReadDelay = TimeSpan.FromSeconds(1);
 
     private readonly Func<AdminClientConfig, ITopicRepository> _connect;
-    private readonly TextWriter _output;
+    private readonly ILogger _logger;
 
     /// <summary>Creates the provisioner.</summary>
     /// <param name="connect">Builds the admin calls over the admin connection.</param>
-    /// <param name="output">Where the lines go.</param>
+    /// <param name="logger">The program's logger.</param>
     public TopicProvisioner(
         Func<AdminClientConfig, ITopicRepository> connect,
-        TextWriter output
+        ILogger logger
     )
     {
         _connect = connect;
-        _output = output;
+        _logger = logger;
     }
 
     /// <summary>Runs the provisioning.</summary>
-    /// <param name="configuration">The configuration that holds the <c>Bus:Admin</c> section.</param>
-    /// <param name="topics">The program's map of the topics to create.</param>
+    /// <param name="configuration">The program's configuration, which holds the <c>Bus:Admin</c> section.</param>
+    /// <param name="admin">The program's map of the topics to create.</param>
     /// <returns><c>0</c> when every topic was created or existed; <c>1</c> on any error.</returns>
     public async Task<int> Provision(
         IConfiguration configuration,
-        Action<TopicConfigurator> topics
+        Action<AdminConfigurator> admin
     )
     {
-        TopicConfigurator configurator = new TopicConfigurator();
+        AdminConfigurator configurator;
         AdminConfiguration adminConfiguration;
 
         try
         {
-            topics(configurator);
-            adminConfiguration = AdminConfiguration.Bind(configuration);
+            configurator = new AdminConfigurator(configuration);
+            adminConfiguration = configurator.AdminConfiguration;
+            admin(configurator);
         }
         catch (Exception exception)
         {
-            await _output.WriteLineAsync($"failed: {exception.Message}");
+            AdminLogger.ProvisionFailed(_logger, exception.Message);
 
             return 1;
         }
@@ -71,7 +74,7 @@ internal sealed class TopicProvisioner
             }
             catch (Exception exception)
             {
-                await _output.WriteLineAsync($"failed: the admin client could not be built: {exception.Message}");
+                AdminLogger.ProvisionFailed(_logger, $"the admin client could not be built: {exception.Message}");
 
                 return 1;
             }
@@ -86,24 +89,28 @@ internal sealed class TopicProvisioner
                 }
                 catch (KafkaException exception) when (exception.Error.Code == ErrorCode.Local_Authentication)
                 {
-                    await _output.WriteLineAsync($"failed: the broker rejected the credentials: {exception.Error.Reason}");
+                    AdminLogger.ProvisionFailed(
+                        _logger,
+                        $"the broker rejected the credentials: {exception.Error.Reason}");
 
                     return 1;
                 }
                 catch (KafkaException exception)
                 {
-                    await _output.WriteLineAsync($"failed: the broker could not be reached: {exception.Error.Reason}");
+                    AdminLogger.ProvisionFailed(
+                        _logger,
+                        $"the broker could not be reached: {exception.Error.Reason}");
 
                     return 1;
                 }
                 catch (Exception exception)
                 {
-                    await _output.WriteLineAsync($"failed: the topics could not be read: {exception.Message}");
+                    AdminLogger.ProvisionFailed(_logger, $"the topics could not be read: {exception.Message}");
 
                     return 1;
                 }
 
-                List<Topic> missing = await ReportExisting(configurator.Topics, cluster, counts);
+                List<Topic> missing = ReportExisting(configurator.Topics, cluster, counts);
                 List<Topic> created = await Create(
                     repository,
                     missing,
@@ -114,13 +121,13 @@ internal sealed class TopicProvisioner
             }
         }
 
-        await _output.WriteLineAsync($"{counts.Created} created, {counts.Existed} existed, {counts.Failed} failed");
+        AdminLogger.ProvisionCompleted(_logger, counts.Created, counts.Existed, counts.Failed);
 
         return counts.Failed == 0 ? 0 : 1;
     }
 
-    /// <summary>Writes a line for each declared topic that exists, and returns the ones that do not.</summary>
-    private async Task<List<Topic>> ReportExisting(
+    /// <summary>Logs each declared topic that exists, and returns the ones that do not.</summary>
+    private List<Topic> ReportExisting(
         IReadOnlyList<Topic> declared,
         Cluster cluster,
         Counts counts
@@ -141,23 +148,28 @@ internal sealed class TopicProvisioner
 
             counts.Existed++;
 
-            // a different count is only a warning: Kafka only adds partitions, and adding them moves keys to
-            // other partitions, so that stays a person's decision.
-            string warning = topic.Partitions != -1 && topic.Partitions != existing.Partitions
-                ? $", declared {topic.Partitions}"
-                : string.Empty;
+            if (topic.Partitions != -1 && topic.Partitions != existing.Partitions)
+            {
+                AdminLogger.TopicPartitionsDiffer(
+                    _logger,
+                    topic.Name,
+                    existing.Partitions,
+                    existing.ReplicationFactor,
+                    topic.Partitions);
+            }
+            else
+            {
+                AdminLogger.TopicExists(_logger, topic.Name, existing.Partitions, existing.ReplicationFactor);
+            }
 
-            await _output.WriteLineAsync(
-                $"exists {topic.Name} ({Describe(existing.Partitions)}, "
-                + $"replication {existing.ReplicationFactor}{warning})");
-            await WarnReplication(existing, cluster.Brokers);
+            WarnReplication(existing, cluster.Brokers);
         }
 
         return missing;
     }
 
-    /// <summary>Creates the missing topics in batches, writes a line for each topic that failed or that another run
-    /// created first, and returns the ones that this run created.</summary>
+    /// <summary>Creates the missing topics in batches, logs each topic that failed or that another run created
+    /// first, and returns the ones that this run created.</summary>
     private async Task<List<Topic>> Create(
         ITopicRepository repository,
         List<Topic> missing,
@@ -200,12 +212,12 @@ internal sealed class TopicProvisioner
                 {
                     // another run created it between the read and the create.
                     counts.Existed++;
-                    await _output.WriteLineAsync($"exists {topic.Name}");
+                    AdminLogger.TopicExists(_logger, topic.Name, null, null);
                 }
                 else
                 {
                     counts.Failed++;
-                    await _output.WriteLineAsync($"failed {topic.Name}: {error.Reason}");
+                    AdminLogger.TopicFailed(_logger, topic.Name, error.Reason);
                 }
             }
         }
@@ -213,9 +225,9 @@ internal sealed class TopicProvisioner
         return created;
     }
 
-    /// <summary>Reads the cluster again and writes the line of each created topic, with the partition count and the
-    /// replication factor that the broker gave it. A topic that the read does not find yet keeps its declared
-    /// count, with no replication factor.</summary>
+    /// <summary>Reads the cluster again and logs each created topic, with the partition count and the replication
+    /// factor that the broker gave it. A topic that the read does not find yet keeps its declared count, with no
+    /// replication factor, and with no count when it was declared with the broker's default.</summary>
     private async Task ReportCreated(
         ITopicRepository repository,
         List<Topic> created,
@@ -235,14 +247,17 @@ internal sealed class TopicProvisioner
 
             if (existing is null)
             {
-                await _output.WriteLineAsync($"created {topic.Name} ({Describe(topic.Partitions)})");
+                AdminLogger.TopicCreated(
+                    _logger,
+                    topic.Name,
+                    topic.Partitions == -1 ? null : topic.Partitions,
+                    null);
 
                 continue;
             }
 
-            await _output.WriteLineAsync(
-                $"created {topic.Name} ({Describe(existing.Partitions)}, replication {existing.ReplicationFactor})");
-            await WarnReplication(existing, cluster.Brokers);
+            AdminLogger.TopicCreated(_logger, topic.Name, existing.Partitions, existing.ReplicationFactor);
+            WarnReplication(existing, cluster.Brokers);
         }
     }
 
@@ -285,29 +300,19 @@ internal sealed class TopicProvisioner
         return cluster;
     }
 
-    /// <summary>Writes a warning when a topic keeps one copy of its partitions on a cluster of more brokers: the loss
-    /// of one broker loses its messages.</summary>
-    private async Task WarnReplication(
+    /// <summary>Warns when a topic keeps one copy of its partitions on a cluster of more brokers.</summary>
+    private void WarnReplication(
         ExistingTopic topic,
         int brokers
     )
     {
         if (topic.ReplicationFactor == 1 && brokers > 1)
         {
-            await _output.WriteLineAsync(
-                $"warning {topic.Name}: replication factor 1 on a cluster of {brokers} brokers");
+            AdminLogger.TopicReplicationLow(_logger, topic.Name, topic.ReplicationFactor, brokers);
         }
     }
 
-    /// <summary>The partition count as the lines write it.</summary>
-    private static string Describe(int partitions) => partitions switch
-    {
-        -1 => "broker default partitions",
-        1 => "1 partition",
-        _ => $"{partitions} partitions"
-    };
-
-    /// <summary>The running counts of the summary line.</summary>
+    /// <summary>The running counts of the run.</summary>
     private sealed class Counts
     {
         public int Created { get; set; }

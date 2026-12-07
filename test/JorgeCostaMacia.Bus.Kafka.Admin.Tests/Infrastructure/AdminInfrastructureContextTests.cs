@@ -1,63 +1,46 @@
 using JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.Admin.Tests.Support;
 using Microsoft.Extensions.Configuration;
+using Serilog.Events;
 
 namespace JorgeCostaMacia.Bus.Kafka.Admin.Tests.Infrastructure;
 
 /// <summary>
-/// How the program's arguments and configuration reach the run. The class does not run in parallel, because
-/// one test sets an environment variable of the process.
+/// The run reads only the configuration that the program passes. The class does not run in parallel, because one
+/// test writes an <c>appsettings.json</c> to the folder of the test program.
 /// </summary>
 [Collection(nameof(AdminInfrastructureContextTests))]
 [CollectionDefinition(nameof(AdminInfrastructureContextTests), DisableParallelization = true)]
 public sealed class AdminInfrastructureContextTests
 {
     [Fact]
-    public void BuildConfiguration_AnEnvironmentVariable_OverridesAppsettings()
+    public async Task ProvisionTopics_AnAppsettingsThatWasNotPassed_Returns1AndNamesBusAdmin()
     {
-        string contentRoot = Directory.CreateTempSubdirectory("kafka-admin-").FullName;
+        // before 9.0.0 the package read the appsettings.json of the program's folder by itself.
+        string appsettings = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
+        Assert.False(File.Exists(appsettings), $"The test program already has '{appsettings}'.");
+        using CapturingLogger logs = new CapturingLogger();
 
         try
         {
             File.WriteAllText(
-                Path.Combine(contentRoot, "appsettings.json"),
-                """{ "Bus": { "Admin": { "BootstrapServers": "kafka:9092", "SaslUsername": "admin", "SaslPassword": "placeholder" } } }""");
-            Environment.SetEnvironmentVariable("Bus__Admin__SaslPassword", "secret");
-
-            IConfiguration configuration = AdminInfrastructureContext.BuildConfiguration(Array.Empty<string>(), contentRoot);
-
-            Assert.Equal("secret", AdminConfiguration.Bind(configuration).AdminClientConfig.SaslPassword);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("Bus__Admin__SaslPassword", null);
-            Directory.Delete(contentRoot, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task ProvisionTopics_AMalformedAppsettings_FailsWithOneLineAndExitCode1()
-    {
-        // a broken file must end the run as every other failure does, not with an unhandled exception.
-        string contentRoot = Directory.CreateTempSubdirectory("kafka-admin-").FullName;
-        StringWriter output = new StringWriter();
-
-        try
-        {
-            File.WriteAllText(Path.Combine(contentRoot, "appsettings.json"), "{ not json");
+                appsettings,
+                """{ "Bus": { "Admin": { "BootstrapServers": "kafka:9092", "SaslUsername": "admin", "SaslPassword": "secret" } } }""");
 
             int exitCode = await AdminInfrastructureContext.ProvisionTopics(
-                Array.Empty<string>(),
-                contentRoot,
-                output,
-                topics => topics.AddCommand<TestCommand>("orders", 3, park: false));
+                new ConfigurationBuilder().Build(),
+                logs,
+                admin => admin.AddCommand<TestCommand>("orders", 3, park: false));
+
+            LogEvent failed = Assert.Single(logs.Events);
 
             Assert.Equal(1, exitCode);
-            Assert.StartsWith("failed: the configuration could not be read: ", output.ToString());
+            Assert.Equal("ProvisionFailed", failed.MessageTemplate.Text);
+            Assert.Equal("'Bus:Admin' is null.", CapturingLogger.Scalar(failed, "Reason"));
         }
         finally
         {
-            Directory.Delete(contentRoot, recursive: true);
+            File.Delete(appsettings);
         }
     }
 }
