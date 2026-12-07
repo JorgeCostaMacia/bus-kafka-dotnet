@@ -4,6 +4,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Events.Errors;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Events;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.Logging;
@@ -34,6 +35,34 @@ public sealed class EventErrorHandlerTests
             Deliveries.GroupId,
             intervals ?? ImmutableList<TimeSpan>.Empty,
             excludes ?? ImmutableList<Type>.Empty);
+
+    [Fact]
+    public async Task Handle_ARecordTooLargeForTheBroker_ParksItCut()
+    {
+        RecordingLogger<EventErrorHandlerTests> logger = new RecordingLogger<EventErrorHandlerTests>();
+        _producer.Failure = new ProduceException<Null, byte[]>(
+            new Error(ErrorCode.MsgSizeTooLarge),
+            new DeliveryResult<Null, byte[]>());
+        _producer.FailureTimes = 1;
+        EventErrorContext<TestEvent> context = new EventErrorContext<TestEvent>(
+            new TestEvent("pepe"),
+            Deliveries.Transport(),
+            new InvalidOperationException(new string('x', 10_000)));
+
+        EventErrorHandler<TestEvent, TestEventSubscriber> sut = EventError(logger: logger);
+        await sut.Handle(context, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Parked, sut.Result);
+        (string topic, Message<Null, byte[]> message) = Assert.Single(_producer.Produced);
+        Assert.Equal($"{Deliveries.Topic}.error", topic);
+
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>(message.Value);
+        Assert.Equal(
+            new string('x', ParkRecordCut.ErrorMessageLength) + "[truncated, 10000 bytes]",
+            body.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal("pepe", body.GetProperty("message").GetProperty("name").GetString());
+        Assert.Contains((LogLevel.Warning, "ParkRecordCut"), logger.Logged);
+    }
 
     [Fact]
     public async Task Handle_MissingRetryCountHeader_ReportsFaulted()

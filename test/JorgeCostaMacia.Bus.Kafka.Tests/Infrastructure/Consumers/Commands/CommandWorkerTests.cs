@@ -87,6 +87,36 @@ public sealed class CommandWorkerTests
     }
 
     [Fact]
+    public async Task Dispose_AWorkerThatNeverStarted_DisposesItsConsumerAndCannotStart()
+    {
+        // the host disposes its services also when another service failed to start before this one.
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")));
+        CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(consumer);
+
+        worker.Dispose();
+        await worker.StartAsync(TestContext.Current.CancellationToken);
+        await worker.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(consumer.Disposed);
+        Assert.False(consumer.Closed);
+        Assert.Null(consumer.SubscribedTopic);
+        Assert.Null(_handler.Received);
+    }
+
+    [Fact]
+    public async Task Dispose_AWorkerThatStoppedCleanly_LeavesTheConsumerAsTheStopLeftIt()
+    {
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")));
+        CommandWorker<TestCommand, RecordingCommandHandler> worker = Worker(consumer);
+
+        await Drive(worker, consumer);
+        worker.Dispose();
+
+        Assert.True(consumer.Closed);
+        Assert.True(consumer.Disposed);
+    }
+
+    [Fact]
     public async Task StartAsync_HandlerThrowsWithNoLadder_ParksToTheErrorTopicAndStores()
     {
         _handler.Failure = new InvalidOperationException("boom");
@@ -181,7 +211,7 @@ public sealed class CommandWorkerTests
         // and stored, and the loop goes on.
         _handler.Failure = new InvalidOperationException("boom");
         _producer.Failure = new ProduceException<Null, byte[]>(
-            new Error(ErrorCode.MsgSizeTooLarge),
+            new Error(ErrorCode.TopicAuthorizationFailed),
             new DeliveryResult<Null, byte[]>());
         _producer.FailureTimes = 2;
         ConsumerFake consumer = new ConsumerFake(
@@ -204,7 +234,7 @@ public sealed class CommandWorkerTests
         // the consume loop — the delivery is rewound and consumed again.
         _handler.Failure = new InvalidOperationException("boom");
         _producer.Failure = new ProduceException<Null, byte[]>(
-            new Error(ErrorCode.MsgSizeTooLarge),
+            new Error(ErrorCode.TopicAuthorizationFailed),
             new DeliveryResult<Null, byte[]>());
         _producer.FailureTimes = 1;
         ConsumerFake consumer = new ConsumerFake(
@@ -245,7 +275,7 @@ public sealed class CommandWorkerTests
         // stored, and the next owner consumes it from the last commit; this loop goes on.
         _handler.Failure = new InvalidOperationException("boom");
         _producer.Failure = new ProduceException<Null, byte[]>(
-            new Error(ErrorCode.MsgSizeTooLarge),
+            new Error(ErrorCode.TopicAuthorizationFailed),
             new DeliveryResult<Null, byte[]>());
         _producer.FailureTimes = 2;
         ConsumerFake consumer = new ConsumerFake(

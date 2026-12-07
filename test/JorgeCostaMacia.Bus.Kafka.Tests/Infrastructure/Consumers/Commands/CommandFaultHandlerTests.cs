@@ -1,7 +1,9 @@
+using System.Text;
 using System.Text.Json;
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Faults;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Commands;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.Logging;
@@ -19,6 +21,36 @@ public sealed class CommandFaultHandlerTests
             logger ?? NullLogger.Instance,
             Deliveries.Topic,
             Deliveries.GroupId);
+
+    [Fact]
+    public async Task Handle_ARecordTooLargeForTheBroker_ParksItCut()
+    {
+        RecordingLogger<CommandFaultHandlerTests> logger = new RecordingLogger<CommandFaultHandlerTests>();
+        _producer.Failure = new ProduceException<Null, byte[]>(
+            new Error(ErrorCode.MsgSizeTooLarge),
+            new DeliveryResult<Null, byte[]>());
+        _producer.FailureTimes = 1;
+        string arrived = new string('b', ParkRecordCut.MessageLength + 5);
+        CommandFaultContext context = CommandFaultContext.Create(
+            Encoding.UTF8.GetBytes(arrived),
+            Deliveries.Transport(),
+            new InvalidCastException(new string('x', 10_000)));
+
+        CommandFaultHandler<TestCommand, RecordingCommandHandler> sut = Fault(logger);
+        await sut.Handle(context, TestContext.Current.CancellationToken);
+
+        Assert.Equal(FaultResult.Parked, sut.Result);
+        (string topic, Message<Null, byte[]> message) = Assert.Single(_producer.Produced);
+        Assert.Equal($"{Deliveries.Topic}.fault", topic);
+
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>(message.Value);
+        Assert.Equal(
+            new string('b', ParkRecordCut.MessageLength) + $"[truncated, {arrived.Length} bytes]",
+            body.GetProperty("message").GetString());
+        Assert.EndsWith("[truncated, 10000 bytes]", body.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(10, body.GetProperty("offset").GetInt64());
+        Assert.Contains((LogLevel.Warning, "ParkRecordCut"), logger.Logged);
+    }
 
     [Fact]
     public async Task Handle_AnUnparseableBody_ParksItToTheFaultTopicAsText()

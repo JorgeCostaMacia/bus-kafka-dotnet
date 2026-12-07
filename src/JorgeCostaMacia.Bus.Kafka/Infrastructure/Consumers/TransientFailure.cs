@@ -1,4 +1,4 @@
-using System.Collections.Immutable;
+using System.Collections.Frozen;
 using Confluent.Kafka;
 
 namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
@@ -14,8 +14,8 @@ internal static class TransientFailure
 {
     /// <summary>The client and broker codes of a produce that can succeed when it is tried again. A delivery error
     /// comes as a <see cref="ProduceException{TKey, TValue}"/> that carries no retriable flag, so the codes are
-    /// listed.</summary>
-    private static readonly ImmutableHashSet<ErrorCode> _codes = ImmutableHashSet.Create(
+    /// listed. A frozen set: it is read on every park failure and never changes.</summary>
+    private static readonly FrozenSet<ErrorCode> _codes = FrozenSet.Create(
         ErrorCode.Local_MsgTimedOut,
         ErrorCode.Local_QueueFull,
         ErrorCode.Local_TimedOut,

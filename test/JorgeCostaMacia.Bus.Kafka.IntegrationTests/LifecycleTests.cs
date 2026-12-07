@@ -1,5 +1,6 @@
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.HealthChecks;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -112,6 +113,82 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
             HealthReportEntry entry = Assert.Single(report.Entries).Value;
             Assert.Equal(HealthStatus.Unhealthy, entry.Status);
             Assert.Equal("The bus has not reached the Kafka brokers yet.", entry.Description);
+        }
+        finally
+        {
+            await host.StopAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// After every broker is reported down, the next check probes the real broker and reports healthy again, with no
+    /// traffic. The down is the signal of the client's <c>AllBrokersDown</c> callback, given to the tracker here: a
+    /// paused broker does not make the client report it in a bounded time.
+    /// </summary>
+    [Fact]
+    public async Task CheckHealthAsync_AfterAllBrokersDown_ProbesTheBrokerAndReportsHealthyAgain()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        using IHost host = Build(_fixture.BuildConfiguration());
+        await host.StartAsync(cancellationToken);
+
+        try
+        {
+            HealthCheckService checks = host.Services.GetRequiredService<HealthCheckService>();
+            BusHealth health = host.Services.GetRequiredService<BusHealth>();
+
+            Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(cancellationToken)).Status);
+
+            health.Down();
+            DateTime downAt = health.ChangedAt;
+            Assert.False(health.IsUp);
+
+            HealthReport report = await checks.CheckHealthAsync(cancellationToken);
+
+            Assert.Equal(HealthStatus.Healthy, report.Status);
+            Assert.True(health.IsUp);
+            Assert.True(health.ChangedAt >= downAt);
+        }
+        finally
+        {
+            await host.StopAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>After every broker is reported down, a send that the real broker acks sets the tracker up
+    /// again.</summary>
+    [Fact]
+    public async Task Send_AfterAllBrokersDown_ReportsTheBrokersUpAgain()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        IConfiguration configuration = _fixture.BuildConfiguration();
+
+        await Broker.CreateTopicsAsync(configuration, new string[] { Topic }, cancellationToken);
+
+        using IHost host = Build(configuration);
+        await host.StartAsync(cancellationToken);
+
+        try
+        {
+            BusHealth health = host.Services.GetRequiredService<BusHealth>();
+
+            Assert.False(health.IsUp);
+
+            using (IServiceScope scope = host.Services.CreateScope())
+            {
+                IBus bus = scope.ServiceProvider.GetRequiredService<IBus>();
+
+                await bus.Send(new IntegrationCommand("up"), cancellationToken);
+                Assert.True(health.IsUp);
+
+                health.Down();
+                Assert.False(health.IsUp);
+
+                await bus.Send(new IntegrationCommand("up again"), cancellationToken);
+            }
+
+            Assert.True(health.IsUp);
         }
         finally
         {

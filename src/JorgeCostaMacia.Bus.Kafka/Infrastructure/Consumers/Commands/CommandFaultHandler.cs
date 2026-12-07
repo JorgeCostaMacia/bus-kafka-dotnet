@@ -11,7 +11,8 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Commands;
 /// The default command fault handler — parks a <see cref="CommandFault"/> to the command topic's
 /// <c>.fault</c> over the raw, never-deserialized body, the envelope cloned in the headers with the
 /// failure stamped on top. Runs for a malformed command delivery, and as the relay when the command
-/// error handler could not cope. Reports through <c>Result</c>: <see cref="FaultResult.Parked"/>
+/// error handler could not cope. A record that the broker refuses as too large is parked again, cut
+/// (<see cref="ParkRecordCut"/>). Reports through <c>Result</c>: <see cref="FaultResult.Parked"/>
 /// acks, <see cref="FaultResult.Unhandled"/> leaves it unacked. Never throws for control flow.
 /// </summary>
 /// <typeparam name="TCommand">The command type.</typeparam>
@@ -59,16 +60,41 @@ internal sealed class CommandFaultHandler<TCommand, TCommandHandler> :
                 context,
                 _groupId);
 
-            // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
-            // and leave the delivery unacked as well — that would redeliver a message that is already out.
-            await _producer.Produce(
-                _topic + FaultTopicSuffix,
-                new Message<Null, byte[]>
+            try
+            {
+                // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
+                // and leave the delivery unacked as well — that would redeliver a message that is already out.
+                await _producer.Produce(
+                    _topic + FaultTopicSuffix,
+                    new Message<Null, byte[]>
+                    {
+                        Value = JsonSerializer.SerializeToUtf8Bytes(fault, BusSerializer.Options),
+                        Headers = FaultHeaders(context)
+                    },
+                    CancellationToken.None);
+            }
+            catch (Exception tooLarge) when (ParkRecordCut.TooLarge(tooLarge))
+            {
+                CommandFault cut = fault with
                 {
-                    Value = JsonSerializer.SerializeToUtf8Bytes(fault, BusSerializer.Options),
-                    Headers = FaultHeaders(context)
-                },
-                CancellationToken.None);
+                    Error = ParkRecordCut.Error(fault.Error),
+                    Message = ParkRecordCut.Text(fault.Message, ParkRecordCut.MessageLength)!
+                };
+
+                await _producer.Produce(
+                    _topic + FaultTopicSuffix,
+                    new Message<Null, byte[]>
+                    {
+                        Value = JsonSerializer.SerializeToUtf8Bytes(cut, BusSerializer.Options),
+                        Headers = FaultHeaders(context)
+                    },
+                    CancellationToken.None);
+
+                using (BusLogger.DescriptionContext(BusLoggerDescriptions.ParkedCut))
+                {
+                    _logger.LogWarning(tooLarge, "ParkRecordCut");
+                }
+            }
 
             using (BusLogger.DescriptionContext(BusLoggerDescriptions.ParkedToFaultTopic))
             {

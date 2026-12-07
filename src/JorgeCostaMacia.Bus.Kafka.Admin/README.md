@@ -138,6 +138,54 @@ The client connects to the bootstrap address first, then to **each broker by the
   run: echo "${{ vars.HOSTS }}" | sudo tee -a /etc/hosts
 ```
 
+### Run it by hand with Docker
+
+To create or recreate the topics without the pipeline, build the program as an image. Put the `Dockerfile` in the program's folder; it builds from the repository root, so the program's references to the contracts resolve:
+
+```dockerfile
+# Build from the repository root: docker build -f tools/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY . .
+RUN dotnet publish tools/Shop.Contracts.Kafka.Admin -c Release -o /app/publish -p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/runtime:10.0
+USER $APP_UID
+WORKDIR /app
+COPY --from=build /app/publish .
+ENTRYPOINT ["dotnet", "Shop.Contracts.Kafka.Admin.dll"]
+```
+
+For a program that targets .NET 11, use the `11.0` tags. Put a `.dockerignore` in the repository root, so that the build outputs, the local settings and the secrets stay out of the image:
+
+```text
+**/bin
+**/obj
+**/.vs
+**/.vscode
+**/*.user
+**/launchSettings.json
+**/.git
+**/.idea
+**/.env
+```
+
+Build the image from the repository root, then run it:
+
+```powershell
+docker build -f tools/Shop.Contracts.Kafka.Admin/Dockerfile -t shop-contracts-kafka-admin .
+$env:Bus__Admin__SaslPassword = '<the admin password>'
+docker run --rm -e Bus__Admin__SaslPassword shop-contracts-kafka-admin
+```
+
+- **`-e Bus__Admin__SaslPassword` with no value** gives the container the variable of your shell, so the password is not in the command line or in the shell history.
+- **The arguments after the image name override the settings**, as the command-line arguments of `dotnet run` do: `docker run --rm -e Bus__Admin__SaslPassword shop-contracts-kafka-admin --Bus:Admin:BootstrapServers=kafka-1.example.internal:9092`. To use the settings of an environment, add `-e DOTNET_ENVIRONMENT=Production`.
+- **Every name that a broker advertises must resolve in the container**, as on a runner. Map private names with `--add-host kafka-1.example.internal:10.0.0.11`, one per broker, or attach the container to the brokers' Docker network with `--network <network>`.
+- **The exit code of `docker run` is the exit code of the run**, `0` or `1`, so a script can check it.
+- **The run never deletes or changes a topic**: it creates the declared topics that do not exist, and reports the others. To recreate a topic, for example with another partition count, delete it first with the Kafka tools (`kafka-topics --delete`), then run the image. A delete also deletes every message of the topic.
+
+The pipeline keeps `dotnet run`: the image is for a run by hand.
+
 ## Requirements
 
 The **.NET 10** or **.NET 11** SDK.

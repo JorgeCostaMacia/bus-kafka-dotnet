@@ -6,8 +6,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.Admin" />
 		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.HealthChecks" />
 		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.HealthChecks.Tests" />
+		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.IntegrationTests" />
 		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.Retry.Quartz" />
 		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.Retry.Quartz.Tests" />
 		<InternalsVisibleTo Include="JorgeCostaMacia.Bus.Kafka.Tests" />

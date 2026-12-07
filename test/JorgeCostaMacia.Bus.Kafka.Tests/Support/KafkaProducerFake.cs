@@ -86,8 +86,16 @@ internal sealed class KafkaProducerFake : IProducer<Null, byte[]>
     }
 
     /// <inheritdoc />
+    public TaskCompletionSource FlushStarted { get; }
+        = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public ManualResetEventSlim? FlushHold { get; set; }
+
     public void Flush(CancellationToken cancellationToken = default)
     {
+        FlushStarted.TrySetResult();
+        FlushHold?.Wait(TimeSpan.FromSeconds(10));
+
         Flushes++;
 
         if (FlushFailure is not null)

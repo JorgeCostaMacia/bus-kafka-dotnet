@@ -12,7 +12,7 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure;
 /// </summary>
 internal sealed class BusHealth
 {
-    private readonly object _gate = new object();
+    private readonly Lock _gate = new Lock();
 
     private bool _isUp;
     private bool _reached;
