@@ -4,6 +4,7 @@ using System.Text.Json;
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.Domain.Commands.Errors;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Commands;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.Logging;
@@ -34,6 +35,82 @@ public sealed class CommandErrorHandlerTests
             Deliveries.GroupId,
             intervals ?? ImmutableList<TimeSpan>.Empty,
             excludes ?? ImmutableList<Type>.Empty);
+
+    [Fact]
+    public async Task Handle_ARecordTooLargeForTheBroker_ParksItCutWithTheMessageKept()
+    {
+        RecordingLogger<CommandErrorHandlerTests> logger = new RecordingLogger<CommandErrorHandlerTests>();
+        _producer.Failure = TooLarge();
+        _producer.FailureTimes = 1;
+        CommandErrorContext<TestCommand> context = new CommandErrorContext<TestCommand>(
+            new TestCommand("pepe"),
+            Deliveries.Transport(),
+            new InvalidOperationException(new string('x', 10_000)));
+
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError(logger: logger);
+        await sut.Handle(context, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Parked, sut.Result);
+        Assert.Equal(new string[] { $"{Deliveries.Topic}.error", $"{Deliveries.Topic}.error" }, _producer.Attempted);
+        Message<Null, byte[]> message = Assert.Single(_producer.Produced).Message;
+
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>(message.Value);
+        Assert.Equal(
+            new string('x', ParkRecordCut.ErrorMessageLength) + "[truncated, 10000 bytes]",
+            body.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal("pepe", body.GetProperty("message").GetProperty("name").GetString());
+        Assert.Equal(10, body.GetProperty("offset").GetInt64());
+        Assert.Equal(Deliveries.GroupId, Deliveries.Header(message, TransportHeaders.ErrorGroupId));
+        Assert.Contains((LogLevel.Warning, "ParkRecordCut"), logger.Logged);
+    }
+
+    [Fact]
+    public async Task Handle_ABodyTooLargeForTheBroker_ParksItsTextCut()
+    {
+        _producer.Failure = TooLarge();
+        _producer.FailureTimes = 1;
+        byte[] arrived = Encoding.UTF8.GetBytes(
+            "{\"name\":\"" + new string('p', ParkRecordCut.MessageLength) + "\"}");
+        CommandErrorContext<TestCommand> context = new CommandErrorContext<TestCommand>(
+            new TestCommand("pepe"),
+            Deliveries.Transport(),
+            new InvalidOperationException("boom"))
+        {
+            Body = arrived
+        };
+
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError();
+        await sut.Handle(context, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Parked, sut.Result);
+        JsonElement body = JsonSerializer.Deserialize<JsonElement>(Assert.Single(_producer.Produced).Message.Value);
+        string message = body.GetProperty("message").GetString()!;
+        Assert.StartsWith("{\"name\":\"ppp", message);
+        Assert.EndsWith($"[truncated, {arrived.Length} bytes]", message);
+        Assert.Equal("boom", body.GetProperty("error").GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Handle_ACutRecordTooLargeAsWell_ReportsUnhandled()
+    {
+        _producer.Failure = TooLarge();
+        CommandErrorContext<TestCommand> context = new CommandErrorContext<TestCommand>(
+            new TestCommand("pepe"),
+            Deliveries.Transport(),
+            new InvalidOperationException("boom"));
+
+        CommandErrorHandler<TestCommand, RecordingCommandHandler> sut = CommandError();
+        await sut.Handle(context, TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Unhandled, sut.Result);
+        Assert.Equal(2, _producer.Attempted.Count);
+        Assert.Empty(_producer.Produced);
+    }
+
+    private static ProduceException<Null, byte[]> TooLarge()
+        => new ProduceException<Null, byte[]>(
+            new Error(ErrorCode.MsgSizeTooLarge),
+            new DeliveryResult<Null, byte[]>());
 
     [Fact]
     public async Task Handle_MissingRetryCountHeader_ReportsFaulted()

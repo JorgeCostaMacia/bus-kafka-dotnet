@@ -11,6 +11,9 @@ internal static class BusLoggerDescriptions
     public const string ScheduledToRetry = "Scheduled to retry.";
     public const string ParkedToErrorTopic = "Parked to the error topic.";
     public const string ParkedToFaultTopic = "Parked to the fault topic.";
+    public const string ParkedCut
+        = "The park record was larger than the broker accepts; it is parked cut, "
+            + "and the original stays in its topic at its offset.";
     public const string DeliveryNotAcked = "The delivery is not acked.";
     public const string ProduceFailed = "The produce failed; handed to the fault handler.";
     public const string DeliveryBuried

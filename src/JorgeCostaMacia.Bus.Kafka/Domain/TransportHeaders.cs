@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
@@ -40,8 +41,10 @@ internal static class TransportHeaders
     public const string HostBusVersion = Prefix + "host-bus-version";
     public const string HostOperatingSystemVersion = Prefix + "host-operating-system-version";
 
-    /// <summary>The keys whose values travel as 16 raw <see cref="Guid"/> bytes.</summary>
-    public static readonly ImmutableList<string> GuidHeaders = ImmutableList.Create(
+    /// <summary>The keys whose values travel as 16 raw <see cref="Guid"/> bytes. A frozen set: every header of every
+    /// delivery is looked up in it.</summary>
+    public static readonly FrozenSet<string> GuidHeaders = FrozenSet.Create(
+        StringComparer.Ordinal,
         MessageId,
         ConversationId,
         AggregateId,

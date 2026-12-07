@@ -33,7 +33,7 @@ public sealed class RewindTests : IClassFixture<KafkaFixture>
 
     /// <summary>A park that the broker rejects rewinds the delivery, and the same delivery is parked once the lane
     /// takes it.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_AFaultLaneThatRejectsThePark_RewindsUntilTheLaneTakesIt()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

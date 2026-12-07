@@ -34,11 +34,8 @@ internal sealed class Producer : IProducer, IDisposable
     private readonly BusHealth _health;
     private readonly ILogger<Producer> _logger;
 
-    /// <summary>Readers enqueue and flush; the disposal is the writer, so that no enqueue runs on a disposed
+    /// <summary>Cancelled by the disposal: the deliveries still pending stop waiting. Disposed after the
     /// client.</summary>
-    private readonly ReaderWriterLockSlim _gate = new ReaderWriterLockSlim();
-
-    /// <summary>Cancelled by the disposal: the deliveries still pending stop waiting.</summary>
     private readonly CancellationTokenSource _disposing = new CancellationTokenSource();
 
     private readonly string _hostMachineName;
@@ -48,7 +45,13 @@ internal sealed class Producer : IProducer, IDisposable
     private readonly string _hostBusVersion;
     private readonly string _hostOperatingSystemVersion;
 
-    private bool _disposed;
+    /// <summary>The operations on the client in progress — an enqueue, a flush, a borrowed handle. The disposal waits
+    /// until none is left, so that no operation runs on a disposed client. A counter, not a lock: it holds nothing
+    /// that the disposal must release.</summary>
+    private int _operations;
+
+    /// <summary>1 once the disposal began: no new operation starts.</summary>
+    private int _disposed;
 
     /// <summary>Creates the gate over the Kafka producer it owns, the reachability tracker and the logger, capturing
     /// the host once — it never changes while the process runs.</summary>
@@ -82,23 +85,21 @@ internal sealed class Producer : IProducer, IDisposable
     {
         get
         {
-            _gate.EnterReadLock();
+            Enter();
 
             try
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
-
                 return _producer.Handle;
             }
             finally
             {
-                _gate.ExitReadLock();
+                Exit();
             }
         }
     }
 
     /// <summary>Whether the gate is disposed — a probe does not borrow a disposed client.</summary>
-    public bool IsDisposed => Volatile.Read(ref _disposed);
+    public bool IsDisposed => Volatile.Read(ref _disposed) == 1;
 
     /// <summary>
     /// Starts an operation on the client — or on a client that shares its handle — under the gate, so the
@@ -110,17 +111,15 @@ internal sealed class Producer : IProducer, IDisposable
     /// <exception cref="ObjectDisposedException">The producer is disposed.</exception>
     public Task<TResult> Start<TResult>(Func<Task<TResult>> operation)
     {
-        _gate.EnterReadLock();
+        Enter();
 
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
             return operation();
         }
         finally
         {
-            _gate.ExitReadLock();
+            Exit();
         }
     }
 
@@ -137,7 +136,7 @@ internal sealed class Producer : IProducer, IDisposable
 
         try
         {
-            await Enqueue(topic, message).WaitAsync(_disposing.Token);
+            await Enqueue(topic, message);
 
             // broker-acked: proof the brokers are reachable — the batch overload funnels through
             // here pair by pair, so every successful delivery of either path reports up.
@@ -192,42 +191,33 @@ internal sealed class Producer : IProducer, IDisposable
     /// <param name="cancellationToken">A token bounding the wait.</param>
     public void Flush(CancellationToken cancellationToken)
     {
-        _gate.EnterReadLock();
+        if (!TryEnter())
+        {
+            return;
+        }
 
         try
         {
-            if (_disposed)
-            {
-                return;
-            }
-
             _producer.Flush(cancellationToken);
         }
         finally
         {
-            _gate.ExitReadLock();
+            Exit();
         }
     }
 
-    /// <summary>Closes the gate to new produces, flushes for at most <see cref="_disposeFlushTimeout"/>, fails the
-    /// deliveries still pending and disposes the client. Safe to call more than once.</summary>
+    /// <summary>Closes the gate to new produces, waits for the operations in progress, flushes for at most
+    /// <see cref="_disposeFlushTimeout"/>, fails the deliveries still pending and disposes the client, then its own
+    /// token source. Safe to call more than once.</summary>
     public void Dispose()
     {
-        _gate.EnterWriteLock();
-
-        try
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
         {
-            if (_disposed)
-            {
-                return;
-            }
+            return;
+        }
 
-            Volatile.Write(ref _disposed, true);
-        }
-        finally
-        {
-            _gate.ExitWriteLock();
-        }
+        // an operation that started before the flag was set ends first; one that starts after it sees the flag.
+        SpinWait.SpinUntil(() => Volatile.Read(ref _operations) == 0);
 
         try
         {
@@ -243,28 +233,54 @@ internal sealed class Producer : IProducer, IDisposable
 
         _disposing.Cancel();
         _producer.Dispose();
+        _disposing.Dispose();
     }
 
-    /// <summary>Hands the message to the client, which enqueues it before it returns — under the read lock, so the
-    /// disposal never runs in the middle of an enqueue.</summary>
+    /// <summary>Hands the message to the client, which enqueues it before it returns — inside the gate, so the
+    /// disposal never runs in the middle of an enqueue. Returns the delivery bound to the disposal: a delivery
+    /// still pending when the client is disposed is cancelled, and the caller reports it as disposed.</summary>
     private Task<DeliveryResult<Null, byte[]>> Enqueue(
         string topic,
         Message<Null, byte[]> message
     )
     {
-        _gate.EnterReadLock();
+        Enter();
 
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
-            return _producer.ProduceAsync(topic, message, CancellationToken.None);
+            // the token is read inside the gate: the disposal disposes its source only after the gate is empty.
+            return _producer.ProduceAsync(topic, message, CancellationToken.None).WaitAsync(_disposing.Token);
         }
         finally
         {
-            _gate.ExitReadLock();
+            Exit();
         }
     }
+
+    /// <summary>Starts an operation on the client.</summary>
+    /// <exception cref="ObjectDisposedException">The gate is disposed.</exception>
+    private void Enter() => ObjectDisposedException.ThrowIf(!TryEnter(), this);
+
+    /// <summary>Starts an operation on the client, unless the disposal began.</summary>
+    /// <returns><see langword="false"/> when the gate is disposed: the operation does not start.</returns>
+    private bool TryEnter()
+    {
+        // the increment comes before the read of the flag, and the disposal sets the flag before it reads the count:
+        // either this operation sees the flag, or the disposal waits for this operation.
+        Interlocked.Increment(ref _operations);
+
+        if (Volatile.Read(ref _disposed) == 0)
+        {
+            return true;
+        }
+
+        Interlocked.Decrement(ref _operations);
+
+        return false;
+    }
+
+    /// <summary>Ends an operation on the client.</summary>
+    private void Exit() => Interlocked.Decrement(ref _operations);
 
     /// <summary>Stamps the producing host onto the message — re-stamping so a cloned envelope carries the failing
     /// consumer's host, not the original sender's.</summary>

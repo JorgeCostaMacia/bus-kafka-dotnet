@@ -144,6 +144,41 @@ public sealed class ProducerTests
     }
 
     [Fact]
+    public async Task Dispose_DuringAFlush_WaitsForItBeforeItDisposesTheClient()
+    {
+        // the client must not be disposed under an operation that still uses it.
+        using ManualResetEventSlim hold = new ManualResetEventSlim(false);
+        _kafka.FlushHold = hold;
+        KafkaProducer sut = Sut();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        Task flush = Task.Run(() => sut.Flush(cancellationToken), cancellationToken);
+        await _kafka.FlushStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+        Task dispose = Task.Run(sut.Dispose, cancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken);
+
+        Assert.False(dispose.IsCompleted);
+        Assert.False(_kafka.Disposed);
+
+        hold.Set();
+        await Task.WhenAll(flush, dispose).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken);
+
+        Assert.True(_kafka.Disposed);
+        Assert.Equal(1, _kafka.Flushes);
+    }
+
+    [Fact]
+    public void Flush_AfterDispose_DoesNothing()
+    {
+        KafkaProducer sut = Sut();
+        sut.Dispose();
+
+        sut.Flush(TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, _kafka.Flushes);
+    }
+
+    [Fact]
     public void Dispose_Twice_FlushesAndDisposesTheClientOnce()
     {
         KafkaProducer sut = Sut();

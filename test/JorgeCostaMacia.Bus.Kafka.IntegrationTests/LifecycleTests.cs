@@ -1,5 +1,6 @@
 using JorgeCostaMacia.Bus.Kafka.Domain;
 using JorgeCostaMacia.Bus.Kafka.HealthChecks;
+using JorgeCostaMacia.Bus.Kafka.Infrastructure;
 using JorgeCostaMacia.Bus.Kafka.IntegrationTests.Support;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +29,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>The handler starts on the consumer loop's own thread, named after the topic.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_TheConsumerLoop_RunsOnAThreadNamedAfterTheTopic()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -67,7 +68,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>Before any traffic the first check probes the broker, and reports healthy when it answers.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task CheckHealthAsync_BeforeAnyTraffic_ProbesTheBrokerAndReportsHealthy()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -89,7 +90,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A broker that never answered is reported as not reached yet, not as healthy.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task CheckHealthAsync_ABrokerThatNeverAnswered_ReportsNotReachedYet()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -119,9 +120,85 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
         }
     }
 
+    /// <summary>
+    /// After every broker is reported down, the next check probes the real broker and reports healthy again, with no
+    /// traffic. The down is the signal of the client's <c>AllBrokersDown</c> callback, given to the tracker here: a
+    /// paused broker does not make the client report it in a bounded time.
+    /// </summary>
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task CheckHealthAsync_AfterAllBrokersDown_ProbesTheBrokerAndReportsHealthyAgain()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        using IHost host = Build(_fixture.BuildConfiguration());
+        await host.StartAsync(cancellationToken);
+
+        try
+        {
+            HealthCheckService checks = host.Services.GetRequiredService<HealthCheckService>();
+            BusHealth health = host.Services.GetRequiredService<BusHealth>();
+
+            Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(cancellationToken)).Status);
+
+            health.Down();
+            DateTime downAt = health.ChangedAt;
+            Assert.False(health.IsUp);
+
+            HealthReport report = await checks.CheckHealthAsync(cancellationToken);
+
+            Assert.Equal(HealthStatus.Healthy, report.Status);
+            Assert.True(health.IsUp);
+            Assert.True(health.ChangedAt >= downAt);
+        }
+        finally
+        {
+            await host.StopAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>After every broker is reported down, a send that the real broker acks sets the tracker up
+    /// again.</summary>
+    [Fact(Timeout = TestTimeout.Milliseconds)]
+    public async Task Send_AfterAllBrokersDown_ReportsTheBrokersUpAgain()
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        IConfiguration configuration = _fixture.BuildConfiguration();
+
+        await Broker.CreateTopicsAsync(configuration, new string[] { Topic }, cancellationToken);
+
+        using IHost host = Build(configuration);
+        await host.StartAsync(cancellationToken);
+
+        try
+        {
+            BusHealth health = host.Services.GetRequiredService<BusHealth>();
+
+            Assert.False(health.IsUp);
+
+            using (IServiceScope scope = host.Services.CreateScope())
+            {
+                IBus bus = scope.ServiceProvider.GetRequiredService<IBus>();
+
+                await bus.Send(new IntegrationCommand("up"), cancellationToken);
+                Assert.True(health.IsUp);
+
+                health.Down();
+                Assert.False(health.IsUp);
+
+                await bus.Send(new IntegrationCommand("up again"), cancellationToken);
+            }
+
+            Assert.True(health.IsUp);
+        }
+        finally
+        {
+            await host.StopAsync(cancellationToken);
+        }
+    }
+
     /// <summary>A send after the host disposed the producer fails with <see cref="ObjectDisposedException"/>, and
     /// the process goes on.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_AfterTheHostIsDisposed_ThrowsObjectDisposed()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

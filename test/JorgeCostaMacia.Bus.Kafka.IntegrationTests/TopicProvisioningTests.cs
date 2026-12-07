@@ -22,7 +22,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>Each declared topic is created with the partition count it declared.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_DeclaredTopics_CreatesEachWithItsPartitionCount()
     {
         string three = Topic();
@@ -40,7 +40,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A topic declared with <c>-1</c> takes the broker's <c>num.partitions</c>, which is 1 on this broker.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_MinusOne_TakesTheBrokerDefaultCount()
     {
         string topic = Topic();
@@ -55,7 +55,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     /// A topic that exists is left as it is, even when the declaration asks for another count: the run only warns,
     /// and returns success, since a deploy must not fail on a count that a person changed on purpose.
     /// </summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_AnExistingTopicWithAnotherCount_LeavesItAndWarns()
     {
         string topic = Topic();
@@ -72,7 +72,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     /// same character) fails the run, and the other topic of the same batch is still created. A name with a
     /// character that Kafka does not allow fails before the run reaches the broker.
     /// </summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_ATopicTheBrokerRejects_ReportsItAndReturns1()
     {
         string valid = Topic();
@@ -96,7 +96,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A topic declared with <c>park</c> gets its <c>.error</c> and <c>.fault</c> park topics too.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_ATopicWithPark_CreatesItsParkTopics()
     {
         string topic = Topic();
@@ -112,7 +112,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A topic declared without <c>park</c> gets no park topics.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Provision_ATopicWithoutPark_DoesNotCreateItsParkTopics()
     {
         string topic = Topic();

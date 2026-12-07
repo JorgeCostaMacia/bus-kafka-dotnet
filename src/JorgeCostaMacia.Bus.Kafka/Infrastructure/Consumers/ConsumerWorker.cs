@@ -42,16 +42,20 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
 /// </summary>
 /// <typeparam name="TContext">The context type delivered to the handler.</typeparam>
 /// <typeparam name="THandler">The handler type resolved per delivery.</typeparam>
-internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleService
+internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleService, IDisposable
     where TContext : IContext
     where THandler : IHandler
 {
     /// <summary>The consumer group id — the consumer's identity for offsets and consumer-side filtering.</summary>
     protected string GroupId { get; }
 
-    /// <summary>The first backoff after a rewind; each rewind in a row doubles it, up to
-    /// <see cref="_maxRewindDelay"/>. A store resets it. Settable for the tests.</summary>
-    internal TimeSpan RewindDelay { get; set; } = TimeSpan.FromSeconds(1);
+    /// <summary>The first backoff after a rewind of a partition; each rewind in a row of the same partition doubles
+    /// it, up to 30 seconds. A store on that partition resets it. Settable for the tests.</summary>
+    internal TimeSpan RewindDelay
+    {
+        get => _rewindBackoff.FirstDelay;
+        set => _rewindBackoff.FirstDelay = value;
+    }
 
     /// <summary>The backoff before the next consume after a consume failure. Settable for the tests.</summary>
     internal TimeSpan ConsumeRetryDelay { get; set; } = TimeSpan.FromSeconds(1);
@@ -60,10 +64,10 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
     /// replicas than partitions), so a stalled join does not hold the slot.</summary>
     private static readonly TimeSpan _startupReleaseTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>The longest backoff between two rewinds of the same delivery.</summary>
-    private static readonly TimeSpan _maxRewindDelay = TimeSpan.FromSeconds(30);
-
     private readonly IConsumer _consumer;
+
+    /// <summary>The backoff of the rewinds, one count per partition.</summary>
+    private readonly RewindBackoff _rewindBackoff = new RewindBackoff();
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger _logger;
@@ -86,8 +90,10 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
 
     private int _started;
     private int _startupSlotReleased;
-    private int _rewinds;
-    private bool _rewound;
+    private int _consumerDisposed;
+
+    /// <summary>The wait before the next consume, set by a rewind of the current delivery.</summary>
+    private TimeSpan? _rewindDelay;
 
     /// <summary>Creates the consumer over its inbound gate, the scope factory, the logger, the startup gate/signal
     /// and its contract.</summary>
@@ -183,7 +189,8 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
     /// timeout.</param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (Volatile.Read(ref _started) == 0)
+        // never started, or disposed before it started: there is no loop to wait for.
+        if (Volatile.Read(ref _started) == 0 || Volatile.Read(ref _consumerDisposed) == 1)
         {
             return;
         }
@@ -224,7 +231,21 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
         }
         finally
         {
-            _consumer.Dispose();
+            DisposeConsumer();
+        }
+    }
+
+    /// <summary>
+    /// Disposes the consumer of a worker that never started. The host disposes its services also when it stops
+    /// before it starts this one (another service failed to start), and the consumer is built with the worker: it
+    /// would stay open. The worker cannot start after it. A worker that started is not touched here: its stop
+    /// disposes the consumer, or abandons it with a live loop, where a disposal is unsafe.
+    /// </summary>
+    public void Dispose()
+    {
+        if (Interlocked.CompareExchange(ref _started, 1, 0) == 0)
+        {
+            DisposeConsumer();
         }
     }
 
@@ -419,7 +440,7 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
         {
             IDisposable? logContext = null;
 
-            _rewound = false;
+            _rewindDelay = null;
 
             try
             {
@@ -485,9 +506,9 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
                 logContext?.Dispose();
             }
 
-            if (_rewound)
+            if (_rewindDelay is TimeSpan rewindDelay)
             {
-                Pause(NextRewindDelay());
+                Pause(rewindDelay);
             }
         }
     }
@@ -668,8 +689,7 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
     /// </summary>
     private void Rewind(ConsumeResult<Ignore, byte[]> result)
     {
-        _rewound = true;
-        _rewinds++;
+        _rewindDelay = _rewindBackoff.Rewound(result.TopicPartition);
 
         try
         {
@@ -684,13 +704,13 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
         }
     }
 
-    /// <summary>The backoff before the next consume after a rewind: <see cref="RewindDelay"/> doubled for each
-    /// rewind in a row, at most <see cref="_maxRewindDelay"/>.</summary>
-    private TimeSpan NextRewindDelay()
+    /// <summary>Disposes the consumer once.</summary>
+    private void DisposeConsumer()
     {
-        TimeSpan delay = RewindDelay * Math.Pow(2, Math.Min(_rewinds - 1, 16));
-
-        return delay < _maxRewindDelay ? delay : _maxRewindDelay;
+        if (Interlocked.Exchange(ref _consumerDisposed, 1) == 0)
+        {
+            _consumer.Dispose();
+        }
     }
 
     /// <summary>Waits on the loop's thread, and returns at once when the stop begins.</summary>
@@ -702,7 +722,7 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
         {
             _consumer.StoreOffset(result);
 
-            _rewinds = 0;
+            _rewindBackoff.Stored(result.TopicPartition);
         }
         catch (KafkaException exception) when (exception.Error.Code == ErrorCode.Local_State)
         {

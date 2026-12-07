@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+	<PropertyGroup>
+		<!-- xUnit1069: every test has TestTimeout, and some read TestContext.Current.CancellationToken in a helper,
+		     where the analyzer does not look. The timeout fails a hung test either way. -->
+		<NoWarn>$(NoWarn);xUnit1069</NoWarn>
+	</PropertyGroup>
+
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\JorgeCostaMacia.Bus.Kafka\JorgeCostaMacia.Bus.Kafka.csproj" />
 		<ProjectReference Include="..\..\src\JorgeCostaMacia.Bus.Kafka.Admin\JorgeCostaMacia.Bus.Kafka.Admin.csproj" />

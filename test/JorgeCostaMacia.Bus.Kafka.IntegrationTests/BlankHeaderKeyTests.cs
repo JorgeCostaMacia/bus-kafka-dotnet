@@ -33,7 +33,7 @@ public sealed class BlankHeaderKeyTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A good record with a blank header key reaches its handler.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_AGoodRecordWithABlankHeaderKey_ReachesTheHandler()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -72,7 +72,7 @@ public sealed class BlankHeaderKeyTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A malformed record with a blank header key is parked to the topic's <c>.fault</c>.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_AMalformedRecordWithABlankHeaderKey_ParksItToTheFaultTopic()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

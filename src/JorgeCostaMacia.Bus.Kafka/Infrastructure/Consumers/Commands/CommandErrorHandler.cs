@@ -224,8 +224,9 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
     }
 
     /// <summary>Parks the handler failure to the error topic: a <see cref="CommandError{TCommand}"/> body built from
-    /// the context, its <c>message</c> the JSON that arrived, the envelope cloned with the failure stamped on top. The
-    /// caller logs the outcome.</summary>
+    /// the context, its <c>message</c> the JSON that arrived, the envelope cloned with the failure stamped on top. A
+    /// record that the broker refuses as too large is parked again, cut (<see cref="ParkRecordCut"/>). The caller logs
+    /// the outcome.</summary>
     private async Task ParkError(
         CommandErrorContext<TCommand> context,
         CancellationToken cancellationToken
@@ -235,16 +236,38 @@ internal sealed class CommandErrorHandler<TCommand, TCommandHandler> :
             context,
             _groupId);
 
-        // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
-        // and leave the delivery unacked as well — that would redeliver a message that is already out.
-        await _producer.Produce(
-            _topic + ErrorTopicSuffix,
-            new Message<Null, byte[]>
+        try
+        {
+            // CancellationToken.None: a canceled produce is still delivered, so a shutdown must not cut it short
+            // and leave the delivery unacked as well — that would redeliver a message that is already out.
+            await _producer.Produce(
+                _topic + ErrorTopicSuffix,
+                new Message<Null, byte[]>
+                {
+                    Value = BusSerializer.SerializeErrorRecord(error, context.Body),
+                    Headers = ErrorHeaders(context)
+                },
+                CancellationToken.None);
+        }
+        catch (Exception tooLarge) when (ParkRecordCut.TooLarge(tooLarge))
+        {
+            await _producer.Produce(
+                _topic + ErrorTopicSuffix,
+                new Message<Null, byte[]>
+                {
+                    Value = BusSerializer.SerializeCutErrorRecord(
+                        error with { Error = ParkRecordCut.Error(error.Error) },
+                        context.Body,
+                        ParkRecordCut.MessageLength),
+                    Headers = ErrorHeaders(context)
+                },
+                CancellationToken.None);
+
+            using (BusLogger.DescriptionContext(BusLoggerDescriptions.ParkedCut))
             {
-                Value = BusSerializer.SerializeErrorRecord(error, context.Body),
-                Headers = ErrorHeaders(context)
-            },
-            CancellationToken.None);
+                _logger.LogWarning(tooLarge, "ParkRecordCut");
+            }
+        }
     }
 
     /// <summary>The retry's body — the bytes that arrived, so a field this consumer does not know travels on; the

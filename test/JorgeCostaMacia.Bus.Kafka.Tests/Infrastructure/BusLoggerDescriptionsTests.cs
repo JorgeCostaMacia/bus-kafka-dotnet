@@ -16,6 +16,9 @@ public sealed class BusLoggerDescriptionsTests
         ["ScheduledToRetry"] = "Scheduled to retry.",
         ["ParkedToErrorTopic"] = "Parked to the error topic.",
         ["ParkedToFaultTopic"] = "Parked to the fault topic.",
+        ["ParkedCut"]
+            = "The park record was larger than the broker accepts; it is parked cut, "
+                + "and the original stays in its topic at its offset.",
         ["DeliveryNotAcked"] = "The delivery is not acked.",
         ["ProduceFailed"] = "The produce failed; handed to the fault handler.",
         ["DeliveryBuried"]
