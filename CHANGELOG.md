@@ -2,6 +2,17 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [9.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v8.0.1...v9.0.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* `AdminContext.ProvisionTopics` takes the program's configuration and logger: `ProvisionTopics(builder.Configuration, logger, admin => ...)` replaces `ProvisionTopics(args, topics => ...)`, and the package no longer reads `appsettings.json`, the environment or the arguments by itself. `TopicConfigurator` is renamed `AdminConfigurator`, in `JorgeCostaMacia.Bus.Kafka.Admin.Infrastructure`. The run logs events through the given `ILogger` in place of lines on the standard output: `created` is `TopicCreated`, `exists` is `TopicExists` or `TopicPartitionsDiffer`, `warning` is `TopicReplicationLow`, `failed <topic>` is `TopicFailed`, `failed:` is `ProvisionFailed`, and the summary is `ProvisionCompleted`; the console must enrich `FromLogContext` to see their data. A `null` argument throws `ArgumentNullException`. The package no longer references
+
+### Added
+
+* let the Admin package take the program's configuration and logger ([#13](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/issues/13)) ([7d0fcec](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/7d0fcec4862b16f16447169de97ae01134095001))
+
 ## [8.0.1](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v8.0.0...v8.0.1) (2026-12-07)
 
 
