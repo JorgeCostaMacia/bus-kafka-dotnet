@@ -39,7 +39,7 @@ public sealed class FailureIsolationTests : IClassFixture<KafkaFixture>
 
     /// <summary>Every good record in a batch is handled and every poison record is parked, without a failure
     /// stalling the batch.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_ABatchMixingGoodAndPoisonRecords_HandlesEveryGoodOneAndIsolatesThePoisonWithoutStalling()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

@@ -35,7 +35,7 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A body near the cap is parked with its message cut to text, and the next delivery is handled.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_ABodyNearTheCapToAHandlerThatThrows_ParksItCutAndMovesOn()
     {
         string topic = "oversized-body-integration-tests";
@@ -56,7 +56,7 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
 
     /// <summary>An exception message larger than the cap is parked cut, the message stays JSON, and the next
     /// delivery is handled.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_AHandlerThatThrowsAHugeException_ParksTheErrorCutAndMovesOn()
     {
         string topic = "oversized-error-integration-tests";

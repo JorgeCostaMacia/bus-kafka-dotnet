@@ -44,7 +44,7 @@ public sealed class ErrorParkingTests : IClassFixture<KafkaFixture>
 
     /// <summary>A handler that always throws exhausts its retry ladder and the failure is parked to the topic's
     /// <c>.error</c>.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_ToAHandlerThatAlwaysThrows_ParksTheFailureToTheErrorTopic()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

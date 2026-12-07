@@ -30,7 +30,7 @@ public sealed class AutoOffsetStoreTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>With the automatic offset store on, the deliveries are handled and no store failure is logged.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_WithTheAutomaticOffsetStore_HandlesTheDeliveriesWithoutAStoreFailure()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

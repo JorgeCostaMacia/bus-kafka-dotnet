@@ -33,7 +33,7 @@ public sealed class FanoutTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>One published event is delivered to two subscribers on two consumer groups reading its topic.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Publish_WithTwoSubscribers_DeliversTheEventToBoth()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

@@ -41,7 +41,7 @@ public sealed class BrokerOutageTests : IClassFixture<KafkaFixture>
 
     /// <summary>Every distinct record is handled even though the broker is frozen mid-drain — no record is lost
     /// across the outage.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_ABatchWithTheBrokerFrozenMidDrain_RecoversAndHandlesEveryDistinctRecord()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

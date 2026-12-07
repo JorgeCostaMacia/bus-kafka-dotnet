@@ -28,7 +28,7 @@ public sealed class ShutdownTests : IClassFixture<KafkaFixture>
 
     /// <summary>A handler that ends within the grace period is drained and committed: the next life does not handle
     /// it again.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StopAsync_AHandlerThatEndsWithinTheGracePeriod_DrainsAndCommitsIt()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -47,7 +47,7 @@ public sealed class ShutdownTests : IClassFixture<KafkaFixture>
 
     /// <summary>A handler that is still running when the grace period runs out is cancelled and not committed: the
     /// next life handles it again.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StopAsync_AHandlerThatOutlastsTheGracePeriod_CancelsItAndTheNextLifeHandlesItAgain()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;

@@ -29,7 +29,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>The handler starts on the consumer loop's own thread, named after the topic.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task StartAsync_TheConsumerLoop_RunsOnAThreadNamedAfterTheTopic()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -68,7 +68,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>Before any traffic the first check probes the broker, and reports healthy when it answers.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task CheckHealthAsync_BeforeAnyTraffic_ProbesTheBrokerAndReportsHealthy()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -90,7 +90,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     }
 
     /// <summary>A broker that never answered is reported as not reached yet, not as healthy.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task CheckHealthAsync_ABrokerThatNeverAnswered_ReportsNotReachedYet()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -125,7 +125,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
     /// traffic. The down is the signal of the client's <c>AllBrokersDown</c> callback, given to the tracker here: a
     /// paused broker does not make the client report it in a bounded time.
     /// </summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task CheckHealthAsync_AfterAllBrokersDown_ProbesTheBrokerAndReportsHealthyAgain()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -158,7 +158,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
 
     /// <summary>After every broker is reported down, a send that the real broker acks sets the tracker up
     /// again.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_AfterAllBrokersDown_ReportsTheBrokersUpAgain()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -198,7 +198,7 @@ public sealed class LifecycleTests : IClassFixture<KafkaFixture>
 
     /// <summary>A send after the host disposed the producer fails with <see cref="ObjectDisposedException"/>, and
     /// the process goes on.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_AfterTheHostIsDisposed_ThrowsObjectDisposed()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
