@@ -28,3 +28,25 @@ jobs:
       dotnet-version: |
         10.0.x
         11.0.x
+
+  # TEMPORARY, remove before the merge: the test step of build hangs until the job limit and keeps no log. This job
+  # runs the same tests with each result written as it ends, and a step timeout, which keeps the log.
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - run: dotnet build bus-kafka-dotnet.slnx -c Release
+      - name: Test
+        timeout-minutes: 12
+        run: dotnet test bus-kafka-dotnet.slnx -c Release --no-build --output Detailed --no-progress
+      - name: Processes after the test step
+        if: always()
+        run: ps -eo pid,etime,args --sort=etime | grep -iE 'dotnet|testhost|Tests' | head -40
