@@ -161,7 +161,7 @@ With the setup above, a run looks like this (the properties of the `Serilog` enr
 
 - **`0`**: every declared topic was created or existed.
 - **`1`**: a configuration or declaration error, rejected credentials, a broker that could not be reached, or a topic that the broker rejected. A rejected topic does not stop the run: the other topics are still created.
-- **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka only adds partitions, and adding them moves keys to other partitions, so that stays a person's decision.
+- **A count that differs from the declared one is a warning, not a failure.** The topic keeps its count: Kafka can add partitions but never remove them, so the run changes no count, and a new count stays a person's decision.
 - **A replication factor of `1` on a cluster of more than one broker is a warning, not a failure**: `TopicReplicationLow`. The broker's `default.replication.factor` decides it.
 - **Every other failure is one `ProvisionFailed` error**, never an unhandled exception. Rejected credentials end the run at once; a broker that does not answer ends it after the 30-second read timeout, with the client's last error in `Reason`.
 - **The package writes nothing to the console by itself.** The Kafka client's own messages are `KafkaLog` at `Debug`, for a connection that needs debugging, with the client's own severity in `KafkaLevel`. The run skips them when the logger does not log `Debug`.
