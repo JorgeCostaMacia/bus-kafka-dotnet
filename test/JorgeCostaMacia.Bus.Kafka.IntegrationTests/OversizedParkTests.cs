@@ -42,7 +42,8 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
 
         IReadOnlyList<ConsumeResult<Ignore, byte[]>> parked = await SendAndReadParked<ParkingCommandHandler>(
             topic,
-            new string('a', NearCapBodyLength));
+            new string('a', NearCapBodyLength),
+            TestContext.Current.CancellationToken);
 
         using JsonDocument cut = JsonDocument.Parse(parked[0].Message.Value);
         string message = cut.RootElement.GetProperty("message").GetString()!;
@@ -62,7 +63,10 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
         string topic = "oversized-error-integration-tests";
 
         IReadOnlyList<ConsumeResult<Ignore, byte[]>> parked
-            = await SendAndReadParked<OversizedErrorCommandHandler>(topic, "small");
+            = await SendAndReadParked<OversizedErrorCommandHandler>(
+                topic,
+                "small",
+                TestContext.Current.CancellationToken);
 
         using JsonDocument cut = JsonDocument.Parse(parked[0].Message.Value);
         Assert.Equal("small", cut.RootElement.GetProperty("message").GetProperty("payload").GetString());
@@ -82,14 +86,15 @@ public sealed class OversizedParkTests : IClassFixture<KafkaFixture>
     /// <typeparam name="THandler">The handler, which always throws.</typeparam>
     /// <param name="topic">The topic of the test.</param>
     /// <param name="payload">The payload of the first command.</param>
+    /// <param name="cancellationToken">The token of the test, which stops the waits when the test times out.</param>
     /// <returns>The two parked records, in order.</returns>
     private async Task<IReadOnlyList<ConsumeResult<Ignore, byte[]>>> SendAndReadParked<THandler>(
         string topic,
-        string payload
+        string payload,
+        CancellationToken cancellationToken
     )
         where THandler : CommandHandler<ParkingCommand>
     {
-        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         IConfiguration configuration = _fixture.BuildConfiguration();
         LogCapture logs = new LogCapture();
         string errorTopic = topic + ".error";

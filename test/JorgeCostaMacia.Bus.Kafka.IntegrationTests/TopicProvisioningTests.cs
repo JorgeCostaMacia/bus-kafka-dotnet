@@ -35,6 +35,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             topics => topics
                 .AddCommand<IntegrationCommand>(three, 3, park: false)
                 .AddCommand<IntegrationCommand>(one, 1, park: false),
+            TestContext.Current.CancellationToken,
             logs);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
@@ -52,7 +53,9 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, -1, park: false));
+        int exitCode = await Provision(
+            topics => topics.AddCommand<IntegrationCommand>(topic, -1, park: false),
+            TestContext.Current.CancellationToken);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(1, Broker.Topics(_fixture.BuildConfiguration())[topic]);
@@ -67,8 +70,12 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 2, park: false));
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 7, park: false));
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 2, park: false), cancellationToken);
+        int exitCode = await Provision(
+            topics => topics.AddCommand<IntegrationCommand>(topic, 7, park: false),
+            cancellationToken);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(2, Broker.Topics(_fixture.BuildConfiguration())[topic]);
@@ -91,9 +98,11 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             new string[] { existing },
             TestContext.Current.CancellationToken);
 
-        int exitCode = await Provision(topics => topics
-            .AddCommand<IntegrationCommand>(valid, 1, park: false)
-            .AddCommand<IntegrationCommand>(invalid, 1, park: false));
+        int exitCode = await Provision(
+            topics => topics
+                .AddCommand<IntegrationCommand>(valid, 1, park: false)
+                .AddCommand<IntegrationCommand>(invalid, 1, park: false),
+            TestContext.Current.CancellationToken);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -108,7 +117,9 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        int exitCode = await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 3, park: true));
+        int exitCode = await Provision(
+            topics => topics.AddCommand<IntegrationCommand>(topic, 3, park: true),
+            TestContext.Current.CancellationToken);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -124,7 +135,9 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     {
         string topic = Topic();
 
-        await Provision(topics => topics.AddCommand<IntegrationCommand>(topic, 1, park: false));
+        await Provision(
+            topics => topics.AddCommand<IntegrationCommand>(topic, 1, park: false),
+            TestContext.Current.CancellationToken);
 
         IReadOnlyDictionary<string, int> topics = Broker.Topics(_fixture.BuildConfiguration());
 
@@ -136,10 +149,12 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
     /// <summary>Runs the public entry point against the container, with its connection in the program's
     /// configuration and a logger of the test.</summary>
     /// <param name="admin">The topic declarations.</param>
+    /// <param name="cancellationToken">The token of the test: the wait for the run stops when the test times out.</param>
     /// <param name="logs">Keeps the messages of the run, when the test reads them.</param>
     /// <returns>The exit code of the run.</returns>
     private Task<int> Provision(
         Action<AdminConfigurator> admin,
+        CancellationToken cancellationToken,
         LogCapture? logs = null
     )
     {
@@ -155,7 +170,7 @@ public sealed class TopicProvisioningTests : IClassFixture<KafkaFixture>
             })
             .Build();
 
-        return AdminContext.ProvisionTopics(configuration, logger, admin);
+        return AdminContext.ProvisionTopics(configuration, logger, admin).WaitAsync(cancellationToken);
     }
 
     /// <summary>A topic name unique to this run, so no test's topics can satisfy another's assertions.</summary>
