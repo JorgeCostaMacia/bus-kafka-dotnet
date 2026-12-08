@@ -49,7 +49,7 @@ public sealed class ScheduledRetryTests : IClassFixture<RetryQuartzFixture>
 
     /// <summary>A failed delivery is parked as a durable Quartz job in Postgres, redelivered once when its trigger
     /// fires, and its job is then deleted.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Send_ToAHandlerThatFailsOnceWithATimedRetryStep_ParksItInPostgresAndRedeliversIt()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -123,7 +123,7 @@ public sealed class ScheduledRetryTests : IClassFixture<RetryQuartzFixture>
 
     /// <summary>One event that two subscriber groups both fail is retried for each group: each group parks its own
     /// Quartz job, and each gets its own retry once.</summary>
-    [Fact]
+    [Fact(Timeout = TestTimeout.Milliseconds)]
     public async Task Publish_ToTwoSubscriberGroupsThatBothFailOnce_RedeliversTheRetryToEachGroup()
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
