@@ -52,7 +52,7 @@ A fire that the scheduler missed while it was down runs at once, with the repeti
 
 ### Finding and replaying dead-letters
 
-A dead-letter is a **durable retry job with no trigger** left in the store. List them straight from the Quartz tables (Postgres, default prefix); the filter on the job class leaves out the application's own durable jobs:
+A dead-letter is a **durable retry job with no trigger** left in the store. List them straight from the Quartz tables (Postgres, default prefix `qrtz_`; with `WithPostgresDefaults` of [JorgeCostaMacia.Quartz](https://www.nuget.org/packages/JorgeCostaMacia.Quartz/), the tables are `<schema>.job_details` and `<schema>.triggers`); the filter on the job class leaves out the application's own durable jobs:
 
 ```sql
 SELECT jd.job_name, jd.job_group, jd.description   -- groupId:messageId:retryCount, topic, failing group id
@@ -74,9 +74,9 @@ await scheduler.TriggerJob(new JobKey(jobName, jobGroup), cancellationToken);
 
 ## Requirements
 
-The **.NET 10** or **.NET 11** SDK.
+A project on **.NET 10** or **.NET 11**.
 
-Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the bus over Kafka) and [Quartz](https://www.nuget.org/packages/Quartz/) transitively. The samples also use the Quartz packages for dependency injection and hosting ([Quartz.Extensions.DependencyInjection](https://www.nuget.org/packages/Quartz.Extensions.DependencyInjection/), [Quartz.Extensions.Hosting](https://www.nuget.org/packages/Quartz.Extensions.Hosting/)) and for the serializer ([Quartz.Serialization.SystemTextJson](https://www.nuget.org/packages/Quartz.Serialization.SystemTextJson/)), plus the store's database provider (for example [Npgsql](https://www.nuget.org/packages/Npgsql/)): reference those that the application uses.
+Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the bus over Kafka) and [Quartz](https://www.nuget.org/packages/Quartz/) transitively. Since Quartz 4, `Quartz` holds the dependency injection, the hosting and the System.Text.Json serializer that the samples use: the packages `Quartz.Extensions.DependencyInjection`, `Quartz.Extensions.Hosting` and `Quartz.Serialization.SystemTextJson` are empty. The samples also need the store's database provider (for example [Npgsql](https://www.nuget.org/packages/Npgsql/)).
 
 ## About
 

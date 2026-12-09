@@ -264,7 +264,7 @@ The pipeline keeps `dotnet run`: the image is for a run by hand.
 
 ## Requirements
 
-The **.NET 10** or **.NET 11** SDK.
+A project on **.NET 10** or **.NET 11**.
 
 Brings [JorgeCostaMacia.Bus.Kafka](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka/) (the message types and the connection defaults) transitively. The console project references [Microsoft.Extensions.Hosting](https://www.nuget.org/packages/Microsoft.Extensions.Hosting/) itself, for `Host.CreateApplicationBuilder`.
 
