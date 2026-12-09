@@ -2,6 +2,13 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [9.0.1](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v9.0.0...v9.0.1) (2026-12-09)
+
+
+### Fixed
+
+* correct the package docs on offsets, health and deduplication ([2bf93b2](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/2bf93b2495ba7443060bf0f342324b210a4b3827))
+
 ## [9.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v8.0.1...v9.0.0) (2026-12-07)
 
 
