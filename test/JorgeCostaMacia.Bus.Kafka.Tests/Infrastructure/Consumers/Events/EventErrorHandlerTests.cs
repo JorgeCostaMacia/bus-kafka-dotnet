@@ -203,6 +203,62 @@ public sealed class EventErrorHandlerTests
     }
 
     [Fact]
+    public async Task Handle_ZeroInterval_LogsSubscriberFailedAsWarning()
+    {
+        RecordingLogger<TestEvent> logger = new RecordingLogger<TestEvent>();
+        EventErrorHandler<TestEvent, TestEventSubscriber> sut = EventError(
+            ImmutableList.Create(TimeSpan.Zero),
+            logger: logger);
+
+        await sut.Handle(
+            new EventErrorContext<TestEvent>(
+                new TestEvent("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException()),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Retried, sut.Result);
+        Assert.Equal((LogLevel.Warning, "SubscriberFailed"), Assert.Single(logger.Logged));
+    }
+
+    [Fact]
+    public async Task Handle_PositiveInterval_LogsSubscriberFailedAsWarning()
+    {
+        RecordingLogger<TestEvent> logger = new RecordingLogger<TestEvent>();
+        EventErrorHandler<TestEvent, TestEventSubscriber> sut = EventError(
+            ImmutableList.Create(TimeSpan.FromMinutes(5)),
+            logger: logger);
+
+        await sut.Handle(
+            new EventErrorContext<TestEvent>(
+                new TestEvent("pepe"),
+                Deliveries.Transport(),
+                new InvalidOperationException()),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Scheduled, sut.Result);
+        Assert.Equal((LogLevel.Warning, "SubscriberFailed"), Assert.Single(logger.Logged));
+    }
+
+    [Fact]
+    public async Task Handle_MissingRetryCountHeader_LogsErrorHandlerFailed()
+    {
+        RecordingLogger<TestEvent> logger = new RecordingLogger<TestEvent>();
+        EventErrorHandler<TestEvent, TestEventSubscriber> sut = EventError(logger: logger);
+
+        await sut.Handle(
+            new EventErrorContext<TestEvent>(
+                new TestEvent("pepe"),
+                Deliveries.BareTransport(),
+                new InvalidOperationException("boom")),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(ErrorResult.Faulted, sut.Result);
+        Assert.Contains((LogLevel.Error, "ErrorHandlerFailed"), logger.Logged);
+        Assert.DoesNotContain((LogLevel.Error, "SubscriberFailed"), logger.Logged);
+    }
+
+    [Fact]
     public async Task Handle_LadderExhausted_ParksToTheErrorTopic()
     {
         EventErrorHandler<TestEvent, TestEventSubscriber> sut = EventError(
