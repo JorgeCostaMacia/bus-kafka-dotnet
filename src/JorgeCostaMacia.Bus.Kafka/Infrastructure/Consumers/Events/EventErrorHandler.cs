@@ -138,7 +138,7 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
         {
             using (BusLogger.DescriptionContext(BusLoggerDescriptions.HandedToFaultHandler))
             {
-                _logger.LogError(broken, "SubscriberFailed");
+                _logger.LogError(broken, "ErrorHandlerFailed");
             }
 
             Result = ErrorResult.Faulted;
@@ -167,7 +167,7 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
             new Message<Null, byte[]> { Value = Body(context), Headers = RetryHeaders(context) },
             CancellationToken.None);
 
-        BusLogger.LogRetry(_logger, context.Error, context.RetryCount + 1);
+        BusLogger.LogRetry(_logger, "SubscriberFailed", context.Error, context.RetryCount + 1);
 
         return ErrorResult.Retried;
     }
@@ -207,7 +207,7 @@ internal sealed class EventErrorHandler<TEvent, TEventSubscriber> : EventErrorHa
                 scheduledAt,
                 cancellationToken);
 
-            BusLogger.LogRetry(_logger, context.Error, context.RetryCount + 1, scheduledAt);
+            BusLogger.LogRetry(_logger, "SubscriberFailed", context.Error, context.RetryCount + 1, scheduledAt);
 
             return ErrorResult.Scheduled;
         }
