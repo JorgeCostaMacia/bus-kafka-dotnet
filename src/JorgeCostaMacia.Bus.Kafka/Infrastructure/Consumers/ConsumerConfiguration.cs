@@ -27,7 +27,10 @@ public sealed record ConsumerConfiguration
     /// <summary>SASL mechanism, or <see langword="null"/> for the default.</summary>
     public SaslMechanism? SaslMechanism { get; init; }
 
-    /// <summary>Background commit of stored offsets, or <see langword="null"/> for the default (true).</summary>
+    /// <summary>
+    /// Background commit of stored offsets, or <see langword="null"/> for the default (true). With
+    /// <see langword="false"/> nothing commits the offsets that the bus stores: the bus never commits by itself.
+    /// </summary>
     public bool? EnableAutoCommit { get; init; }
 
     /// <summary>Store offsets automatically prior to delivery, or <see langword="null"/> for the default (false — the

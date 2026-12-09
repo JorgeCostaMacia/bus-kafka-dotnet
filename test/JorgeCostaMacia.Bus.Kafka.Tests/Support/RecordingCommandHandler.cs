@@ -3,8 +3,9 @@ using JorgeCostaMacia.Bus.Kafka.Domain.Commands;
 namespace JorgeCostaMacia.Bus.Kafka.Tests.Support;
 
 /// <summary>Command handler double — records the command it received and its token, optionally waits on a gate and
-/// optionally fails, to drive the consume loop's success, error and stop paths.</summary>
-internal sealed class RecordingCommandHandler : CommandHandler<TestCommand>
+/// optionally fails, to drive the consume loop's success, error and stop paths. When the scope creates it, its
+/// disposal can fail too.</summary>
+internal sealed class RecordingCommandHandler : CommandHandler<TestCommand>, IAsyncDisposable
 {
     private readonly TaskCompletionSource _started = new TaskCompletionSource(
         TaskCreationOptions.RunContinuationsAsynchronously);
@@ -24,6 +25,11 @@ internal sealed class RecordingCommandHandler : CommandHandler<TestCommand>
 
     /// <summary>An exception to fail with, or <see langword="null"/> to succeed.</summary>
     public Exception? Failure { get; set; }
+
+    /// <summary>An exception for the disposal to fail with, or <see langword="null"/> to dispose cleanly.</summary>
+    public Exception? DisposeFailure { get; set; }
+
+    public ValueTask DisposeAsync() => DisposeFailure is null ? ValueTask.CompletedTask : throw DisposeFailure;
 
     public override async Task Handle(
         CommandContext<TestCommand> context,

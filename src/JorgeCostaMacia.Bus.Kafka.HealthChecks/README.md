@@ -1,6 +1,6 @@
 # JorgeCostaMacia.Bus.Kafka.HealthChecks
 
-**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core readiness endpoints. The check reads a reachability state that the transport already feeds — the client's *all brokers down* signal flips it down, any successful produce or consumed delivery flips it back up. While the state is down, each check also asks the cluster for its brokers, over the producer's connection with a 5-second timeout, so the check recovers without traffic too. A **separate package** so the transport stays free of the HealthChecks dependency.
+**Health check for `JorgeCostaMacia.Bus.Kafka`** — reports whether the bus reaches the Kafka brokers, for ASP.NET Core readiness endpoints. The check reads a reachability state that the transport already feeds — the client's *all brokers down* signal flips it down, a produce that the broker acknowledges or a probe of the cluster that answers flips it back up. While the state is down, each check also asks the cluster for its brokers, over the producer's connection with a 5-second timeout, so the check recovers without traffic too. A **separate package** so the transport stays free of the HealthChecks dependency.
 
 [![NuGet](https://img.shields.io/nuget/v/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)
 [![Downloads](https://img.shields.io/nuget/dt/JorgeCostaMacia.Bus.Kafka.HealthChecks.svg)](https://www.nuget.org/packages/JorgeCostaMacia.Bus.Kafka.HealthChecks/)

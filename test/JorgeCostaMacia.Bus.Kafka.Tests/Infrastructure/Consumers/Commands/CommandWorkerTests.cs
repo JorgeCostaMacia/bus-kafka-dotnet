@@ -7,6 +7,7 @@ using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Commands;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers.Startup;
 using JorgeCostaMacia.Bus.Kafka.Tests.Support;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace JorgeCostaMacia.Bus.Kafka.Tests.Infrastructure.Consumers.Commands;
@@ -23,20 +24,35 @@ public sealed class CommandWorkerTests
         ImmutableList<TimeSpan>? intervals = null,
         CommandFaultHandlerBase<TestCommand, RecordingCommandHandler>? faultHandler = null,
         StartupGate? startupGate = null,
-        StartupSignal? startupSignal = null
+        StartupSignal? startupSignal = null,
+        CommandErrorHandlerBase<TestCommand, RecordingCommandHandler>? errorHandler = null,
+        bool scopedHandler = false,
+        ILogger<CommandWorker<TestCommand, RecordingCommandHandler>>? logger = null
     )
     {
-        IServiceProvider provider = new ServiceCollection()
-            .AddSingleton(_handler)
+        ServiceCollection services = new ServiceCollection();
+
+        // a handler that the scope creates is disposed with the scope; an instance registered as is is not.
+        if (scopedHandler)
+        {
+            services.AddScoped(_ => _handler);
+        }
+        else
+        {
+            services.AddSingleton(_handler);
+        }
+
+        IServiceProvider provider = services
             .AddScoped<CommandErrorHandlerBase<TestCommand, RecordingCommandHandler>>(_ =>
-                new CommandErrorHandler<TestCommand, RecordingCommandHandler>(
-                    _producer,
-                    _scheduler,
-                    NullLogger.Instance,
-                    Deliveries.Topic,
-                    Deliveries.GroupId,
-                    intervals ?? ImmutableList<TimeSpan>.Empty,
-                    ImmutableList<Type>.Empty))
+                errorHandler
+                    ?? new CommandErrorHandler<TestCommand, RecordingCommandHandler>(
+                        _producer,
+                        _scheduler,
+                        NullLogger.Instance,
+                        Deliveries.Topic,
+                        Deliveries.GroupId,
+                        intervals ?? ImmutableList<TimeSpan>.Empty,
+                        ImmutableList<Type>.Empty))
             .AddScoped<CommandFaultHandlerBase<TestCommand, RecordingCommandHandler>>(_ =>
                 faultHandler
                     ?? new CommandFaultHandler<TestCommand, RecordingCommandHandler>(
@@ -49,7 +65,7 @@ public sealed class CommandWorkerTests
         return new CommandWorker<TestCommand, RecordingCommandHandler>(
             consumer,
             provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<CommandWorker<TestCommand, RecordingCommandHandler>>.Instance,
+            logger ?? NullLogger<CommandWorker<TestCommand, RecordingCommandHandler>>.Instance,
             _lifetime,
             startupGate ?? new StartupGate(8),
             startupSignal ?? new StartupSignal(),
@@ -200,6 +216,44 @@ public sealed class CommandWorkerTests
         (string topic, _) = Assert.Single(_producer.Produced);
         Assert.Equal($"{Deliveries.Topic}.fault", topic);
         Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
+    }
+
+    [Fact]
+    public async Task StartAsync_TheErrorHandlerThrows_EscalatesToTheFaultTopicAndStores()
+    {
+        // an error handler that throws is a lane that fails for good: the worker logs ErrorHandlerFailed and
+        // the valid message ends parked to .fault, acked.
+        _handler.Failure = new InvalidOperationException("boom");
+        RecordingLogger<CommandWorker<TestCommand, RecordingCommandHandler>> logger =
+            new RecordingLogger<CommandWorker<TestCommand, RecordingCommandHandler>>();
+        ConsumerFake consumer = new ConsumerFake(Deliveries.Delivery(new TestCommand("pepe")));
+
+        await Drive(Worker(consumer, errorHandler: new ThrowingCommandErrorHandler(), logger: logger), consumer);
+
+        (string topic, _) = Assert.Single(_producer.Produced);
+        Assert.Equal($"{Deliveries.Topic}.fault", topic);
+        Assert.Equal(10, Assert.Single(consumer.Stored).Offset.Value);
+        Assert.Contains((LogLevel.Error, "ErrorHandlerFailed"), logger.Logged);
+    }
+
+    [Fact]
+    public async Task StartAsync_TheScopeOfADeliveryFailsToDispose_KeepsConsumingTheNext()
+    {
+        // the scope of a delivery is disposed after its offset is stored: a disposal that throws reaches the
+        // loop, which logs ConsumeLoopFailed and goes on with the next delivery.
+        _handler.DisposeFailure = new InvalidOperationException("dispose failed");
+        RecordingLogger<CommandWorker<TestCommand, RecordingCommandHandler>> logger =
+            new RecordingLogger<CommandWorker<TestCommand, RecordingCommandHandler>>();
+        ConsumerFake consumer = new ConsumerFake(
+            Deliveries.Delivery(new TestCommand("first"), 10),
+            Deliveries.Delivery(new TestCommand("second"), 11));
+
+        await Drive(Worker(consumer, scopedHandler: true, logger: logger), consumer);
+
+        Assert.Equal("second", _handler.Received?.Name);
+        Assert.Equal(new long[] { 10L, 11L }, consumer.Stored.Select(offset => offset.Offset.Value));
+        Assert.Contains((LogLevel.Error, "ConsumeLoopFailed"), logger.Logged);
+        Assert.False(_lifetime.StopRequested);
     }
 
     [Fact]

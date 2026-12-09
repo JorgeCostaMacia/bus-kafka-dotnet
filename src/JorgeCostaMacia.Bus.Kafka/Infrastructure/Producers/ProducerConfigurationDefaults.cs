@@ -4,8 +4,8 @@ namespace JorgeCostaMacia.Bus.Kafka.Infrastructure.Producers;
 
 /// <summary>
 /// Default producer settings a <see cref="ProducerConfiguration"/> falls back to for values the
-/// <c>Bus:Producer</c> section does not supply. Shared by every message; topics themselves are
-/// infrastructure, auto-created by the broker with its defaults and managed broker-side.
+/// <c>Bus:Producer</c> section does not supply. Shared by every message. The bus creates no topics: the contracts' CI/CD creates them with the
+/// <c>JorgeCostaMacia.Bus.Kafka.Admin</c> package.
 /// </summary>
 public static class ProducerConfigurationDefaults
 {
