@@ -2,6 +2,19 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [10.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v9.0.1...v10.0.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* always commit the stored offsets and remove the EnableAutoCommit setting
+* log a subscriber's retry as SubscriberFailed and a broken error lane as ErrorHandlerFailed
+
+### Added
+
+* always commit the stored offsets and remove the EnableAutoCommit setting ([c07849d](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/c07849d3800c7a71afc3e434741fc41a50d85eab))
+* log a subscriber's retry as SubscriberFailed and a broken error lane as ErrorHandlerFailed ([e84cafb](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/e84cafba062cc2d5a8fb1c6928bf15ad0f4db632))
+
 ## [9.0.1](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v9.0.0...v9.0.1) (2026-12-09)
 
 
