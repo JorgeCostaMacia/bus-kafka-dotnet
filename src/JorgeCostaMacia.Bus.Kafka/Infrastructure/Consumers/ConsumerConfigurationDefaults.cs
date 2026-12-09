@@ -16,13 +16,6 @@ public static class ConsumerConfigurationDefaults
     public const SaslMechanism SaslMechanism = SaslMechanism.ScramSha512;
 
     /// <summary>
-    /// Whether the background thread periodically commits the stored offsets. Default: <c>true</c> —
-    /// combined with <see cref="EnableAutoOffsetStore"/> this is the store-offsets pattern: the
-    /// consumer stores the offset only after handling, and the commit happens without blocking.
-    /// </summary>
-    public const bool EnableAutoCommit = true;
-
-    /// <summary>
     /// Whether offsets are stored automatically prior to delivery. Default: <c>false</c> — the
     /// consumer stores the offset explicitly after the message is handled (the store is the ack).
     /// </summary>

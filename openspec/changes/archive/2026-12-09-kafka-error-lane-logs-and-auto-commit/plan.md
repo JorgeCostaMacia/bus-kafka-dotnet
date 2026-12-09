@@ -17,7 +17,7 @@ implemented_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
-last_implementation_at: "2026-12-09T18:41:19Z"
+last_implementation_at: "2026-12-09T20:38:15Z"
 ---
 
 # Error lane logs and auto commit, for 10.0.0
@@ -87,11 +87,11 @@ ConsumerConfig.EnableAutoCommit = true, always
 
 - `ConsumerConfigurationTests`: the unset configuration builds `EnableAutoCommit` `true`; a configuration section with `EnableAutoCommit` `false` still builds `true`.
 
-- [ ] Remove `EnableAutoCommit` from `ConsumerConfiguration` and `ConsumerConfigurationDefaults`, and set `EnableAutoCommit = true` in `ConsumerConfiguration.ConsumerConfig`.
-- [ ] In `ConsumerConfigurationTests`, remove `EnableAutoCommit` from `ConsumerConfig_SuppliedValues_Win`, and add a test that binds an in-memory `Bus:Consumer` section with the three required keys and `EnableAutoCommit` `false` through `Get<ConsumerConfiguration>()`, as `AddBusContext` does, and gets `true`. The integration `Broker.cs` sets `EnableAutoCommit` on a client of its own and stays as it is.
-- [ ] Reword the README bullet on `EnableAutoOffsetStore` and `EnableAutoCommit` and the XML doc of `ConsumerWorker.StopAsync`: the bus always commits the stored offsets.
-- [ ] Run the build, the format check and the tests, and fix what fails.
+- [x] Remove `EnableAutoCommit` from `ConsumerConfiguration` and `ConsumerConfigurationDefaults`, and set `EnableAutoCommit = true` in `ConsumerConfiguration.ConsumerConfig`.
+- [x] In `ConsumerConfigurationTests`, remove `EnableAutoCommit` from `ConsumerConfig_SuppliedValues_Win`, and add a test that binds an in-memory `Bus:Consumer` section with the three required keys and `EnableAutoCommit` `false` through `Get<ConsumerConfiguration>()`, as `AddBusContext` does, and gets `true`. The integration `Broker.cs` sets `EnableAutoCommit` on a client of its own and stays as it is.
+- [x] Reword the README bullet on `EnableAutoOffsetStore` and `EnableAutoCommit` and the XML doc of `ConsumerWorker.StopAsync`: the bus always commits the stored offsets.
+- [x] Run the build, the format check and the tests, and fix what fails.
 
 ## Next step
 
-Phase 1 is done. Run `/implement-plan-phase` to implement phase 2 after the pull request of phase 1 is merged.
+All phases are done and the change is archived. After this pull request is merged, merge the release pull request.
