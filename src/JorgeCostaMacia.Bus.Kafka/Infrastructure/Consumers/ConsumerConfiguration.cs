@@ -27,12 +27,6 @@ public sealed record ConsumerConfiguration
     /// <summary>SASL mechanism, or <see langword="null"/> for the default.</summary>
     public SaslMechanism? SaslMechanism { get; init; }
 
-    /// <summary>
-    /// Background commit of stored offsets, or <see langword="null"/> for the default (true). With
-    /// <see langword="false"/> nothing commits the offsets that the bus stores: the bus never commits by itself.
-    /// </summary>
-    public bool? EnableAutoCommit { get; init; }
-
     /// <summary>Store offsets automatically prior to delivery, or <see langword="null"/> for the default (false — the
     /// consumer stores after handling).</summary>
     public bool? EnableAutoOffsetStore { get; init; }
@@ -119,7 +113,8 @@ public sealed record ConsumerConfiguration
             SaslMechanism = SaslMechanism ?? ConsumerConfigurationDefaults.SaslMechanism,
             SaslUsername = SaslUsername,
             SaslPassword = SaslPassword,
-            EnableAutoCommit = EnableAutoCommit ?? ConsumerConfigurationDefaults.EnableAutoCommit,
+            // Always on: the bus stores the offsets and never commits by itself, so the client commits them.
+            EnableAutoCommit = true,
             EnableAutoOffsetStore = EnableAutoOffsetStore ?? ConsumerConfigurationDefaults.EnableAutoOffsetStore,
             AutoCommitIntervalMs = AutoCommitIntervalMs ?? ConsumerConfigurationDefaults.AutoCommitIntervalMs,
             AllowAutoCreateTopics = AllowAutoCreateTopics ?? ConsumerConfigurationDefaults.AllowAutoCreateTopics,

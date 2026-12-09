@@ -177,8 +177,8 @@ internal abstract class ConsumerWorker<TContext, THandler> : IHostedLifecycleSer
 
     /// <summary>
     /// Stops the consume, waits for the delivery in flight to finish and closes the consumer gracefully —
-    /// <c>Close</c> commits the final stored offsets, with <c>EnableAutoCommit</c> on (the default; off, nothing
-    /// commits them). Under static membership (<c>GroupInstanceId</c>, the default) a closing member does not leave the group: a restart within the session timeout reclaims its
+    /// <c>Close</c> commits the final stored offsets, because the bus always runs with <c>EnableAutoCommit</c> on.
+    /// Under static membership (<c>GroupInstanceId</c>, the default) a closing member does not leave the group: a restart within the session timeout reclaims its
     /// assignment with no rebalance, and eviction is by session timeout only. When the shutdown's grace period
     /// runs out before the loop ends, the handler token is cancelled and the worker is abandoned instead of
     /// failing the host's stop: disposing under a live loop is unsafe, so the consumer is evicted by session

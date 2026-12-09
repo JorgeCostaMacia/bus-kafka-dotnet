@@ -1,5 +1,6 @@
 using Confluent.Kafka;
 using JorgeCostaMacia.Bus.Kafka.Infrastructure.Consumers;
+using Microsoft.Extensions.Configuration;
 
 namespace JorgeCostaMacia.Bus.Kafka.Tests.Infrastructure.Consumers;
 
@@ -36,18 +37,35 @@ public sealed class ConsumerConfigurationTests
             BootstrapServers = "bus:9092",
             SaslUsername = "user",
             SaslPassword = "pass",
-            EnableAutoCommit = false,
             AutoOffsetReset = AutoOffsetReset.Latest,
             GroupInstanceId = "instance-1",
             QueuedMinMessages = 10_000,
             QueuedMaxMessagesKbytes = 16_384
         }.ConsumerConfig("orders.handler");
 
-        Assert.False(config.EnableAutoCommit);
         Assert.Equal(AutoOffsetReset.Latest, config.AutoOffsetReset);
         Assert.Equal("instance-1", config.GroupInstanceId);
         Assert.Equal(10_000, config.QueuedMinMessages);
         Assert.Equal(16_384, config.QueuedMaxMessagesKbytes);
+    }
+
+    [Fact]
+    public void ConsumerConfig_ASectionWithEnableAutoCommitFalse_StillEnablesAutoCommit()
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>()
+            {
+                ["Bus:Consumer:BootstrapServers"] = "bus:9092",
+                ["Bus:Consumer:SaslUsername"] = "user",
+                ["Bus:Consumer:SaslPassword"] = "pass",
+                ["Bus:Consumer:EnableAutoCommit"] = "false"
+            })
+            .Build();
+
+        ConsumerConfig config = configuration.GetSection("Bus:Consumer").Get<ConsumerConfiguration>()!
+            .ConsumerConfig("orders.handler");
+
+        Assert.True(config.EnableAutoCommit);
     }
 
     [Fact]
