@@ -2,6 +2,17 @@
 
 Every released version, newest first. Each entry starts with what a consumer of these packages has to do, when there is something, then lists every change that reaches them. Changes to the docs, CI, tests or build alone are not listed. Up to 5.2.1, an entry listed only what to act on, and versions with nothing to act on were not listed.
 
+## [11.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v10.0.0...v11.0.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** JorgeCostaMacia.Bus.Kafka now needs JorgeCostaMacia.DDD.DomainEvent 13.0.2 or later. Its API is the same as in 12.x. If your project references JorgeCostaMacia.DDD.DomainEvent 12.x directly, raise it to 13.0.2, or the restore fails with NU1605 (package downgrade). The other JorgeCostaMacia.DDD.* packages can stay on 12.x, but 13.x changes the range of the date and UUID value objects: read the ddd-dotnet 13.0.0 notes before you raise them.
+
+### Fixed
+
+* **deps:** require JorgeCostaMacia.DDD.DomainEvent 13.0.2, and bump JorgeCostaMacia.Bus, Serilog and Microsoft.Extensions.* ([#25](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/issues/25)) ([cc3e96a](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/commit/cc3e96ae722a798f081d1c956c167982d649fb50))
+
 ## [10.0.0](https://github.com/JorgeCostaMacia/bus-kafka-dotnet/compare/v9.0.1...v10.0.0) (2026-12-09)
 
 
